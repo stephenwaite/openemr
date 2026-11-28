@@ -191,8 +191,9 @@ final class PatientUpdater implements PatientUpdates
             'pid' => $pid,
             'provider' => $companyId,
             'type' => $type,
-            'policy_number' => $policy->toString(),
-            'group_number' => $primary ? $account->prgroup : $account->segroup,
+            // Without the padding the charge file's fields carry (PolicyMatch).
+            'policy_number' => trim($policy->toString()),
+            'group_number' => trim($primary ? $account->prgroup : $account->segroup),
             'subscriber_relationship' => self::SELF,
             'subscriber_ss' => $ssn,
             'subscriber_DOB' => $dob,
@@ -223,10 +224,7 @@ final class PatientUpdater implements PatientUpdates
         ];
 
         if ($current !== null) {
-            $same = self::text($current['provider'] ?? null) === (string) $companyId
-                && self::text($current['policy_number'] ?? null) === $data['policy_number']
-                && self::text($current['group_number'] ?? null) === $data['group_number'];
-            if ($same) {
+            if (PolicyMatch::same($current, $companyId, $data['policy_number'], $data['group_number'])) {
                 return;
             }
             if (self::text($current['date'] ?? null) === $data['date']) {
