@@ -26,7 +26,25 @@ The port is in progress. Done so far:
   database from the 7.0.2 module, changes nothing except
   `cmsvt_ordfile_record.accession`, which becomes `CHAR(8)` allowing NULL (as
   on trisquel, where it was changed by hand). Unlike 7.0.2 it does not replace
-  `x12_partners` or insert provider users.
+  `x12_partners` or insert provider users. It also widens the three payer
+  columns (`cmsvt_hospfile.insurancekey`, `cmsvt_actfile.prins` and `seins`)
+  from three characters to eleven, on any database that has them narrow. On a
+  site where the module is already installed the CMS kit's
+  `20-cms-site-settings` hook runs `table.sql` again when it has changed.
+
+- Payer codes (Fees > RRMC Payer Codes, `public/payers.php`, needs Admin >
+  Practice access): the page lists each of RRMC's payer codes with the
+  insurance company it stands for (`cmsvt_hospfile`), adds a code or gives
+  one another company, removes one, and shows the codes recent charge files
+  carried that have no company yet (read from the newest err248 files). The
+  company is any OpenEMR insurance company, whatever its id; the old
+  system's three-character code allowed only ids 1 to 999 and cut a longer
+  one short in the account file. The rules of step 3 still name certain
+  companies by number (003 Medicare, 062 Medigap, 001 self-pay and the
+  rest), which on a site whose company ids are the old codes is the same
+  thing; a code mapped to another company is treated like any payer the
+  rules do not name. `Payer\PayerCodes`, `Payer\PayerCodeForm`,
+  `Payer\UnmappedCodes`.
 
 - Reading the charge file (`ChargeFile\ChargeFileReader`) into accounts,
   their four insurances and their charges, as RRMC sent them. Whitespace

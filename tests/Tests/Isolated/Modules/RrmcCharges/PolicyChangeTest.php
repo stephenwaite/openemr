@@ -165,10 +165,14 @@ final class PolicyChangeTest extends TestCase
     #[Test]
     public function valuesWiderThanTheAccountFilesColumnsAreComparedAsStored(): void
     {
-        // The account file kept "108" of company 10842 and ten characters of the group number.
+        // The account file keeps ten characters of the group number, and used to keep "108" of company 10842.
         $before = self::account('108', 'ABC123', 'GROUP12345');
         $this->assertTrue(SentBefore::same($before, self::account('10842', 'ABC123', 'GROUP1234567'), true));
         $this->assertFalse(SentBefore::same($before, self::account('10842', 'ABC123', 'GROUP99999'), true));
+        $this->assertFalse(SentBefore::same($before, self::account('10942', 'ABC123', 'GROUP12345'), true), 'not the start of the stored code');
+        $now = self::account('10842', 'ABC123', 'GROUP12345');
+        $this->assertTrue(SentBefore::same($now, self::account('10842', 'ABC123', 'GROUP12345'), true), 'an id kept whole');
+        $this->assertFalse(SentBefore::same($now, self::account('1084', 'ABC123', 'GROUP12345'), true), 'an id kept whole is compared whole');
     }
 
     #[Test]

@@ -28,7 +28,7 @@ CREATE TABLE `cmsvt_actfile` (
     `dunning`   TINYINT(1) COMMENT 'dunning indicator',
     `acctstat`  TINYINT(1) COMMENT 'account status',
     `prmplr`    VARCHAR(4) COMMENT 'primary ins employer code',
-    `prins`     VARCHAR(3) COMMENT 'primary ins code',
+    `prins`     VARCHAR(11) COMMENT 'primary insurance: insurance_companies.id',
     `prassign`  CHAR(1) COMMENT 'primary ins assignment indicator',
     `proffice`  VARCHAR(4) COMMENT 'primary office code, unused',
     `prgroup`   VARCHAR(10) COMMENT 'primary ins group number',
@@ -36,7 +36,7 @@ CREATE TABLE `cmsvt_actfile` (
     `prname`    VARCHAR(35) COMMENT 'primary ins subscriber name',
     `prrelate`  CHAR(2) COMMENT 'primary insurance relate code',
     `semplr`    CHAR(4) COMMENT 'secondary ins employer code',
-    `seins`     VARCHAR(3) COMMENT 'secondary ins code',
+    `seins`     VARCHAR(11) COMMENT 'secondary insurance: insurance_companies.id',
     `seassign`  CHAR(1) COMMENT 'secondary ins assignment indicator',
     `seoffice`  VARCHAR(4) COMMENT 'secondary office code, unused',
     `segroup`   VARCHAR(15) COMMENT 'secondary ins group number',
@@ -114,7 +114,7 @@ CREATE TABLE `cmsvt_import_file_hash` (
 #IfNotTable cmsvt_hospfile
 CREATE TABLE `cmsvt_hospfile` (
     `hospkey`       CHAR(5) NOT NULL COMMENT 'hosp-key',
-    `insurancekey`  CHAR(3) COMMENT 'insurance key',
+    `insurancekey`  VARCHAR(11) COMMENT 'insurance_companies.id',
     `insurancename` VARCHAR(18) COMMENT 'Insurance Name',
     PRIMARY KEY (`hospkey`)
 ) ENGINE=InnoDB COMMENT='Hospital Non-Electronic Insurance File';
@@ -294,4 +294,21 @@ INSERT INTO `openemr_postcalendar_categories` (
     'a:5:{s:17:"event_repeat_freq";s:1:"0";s:22:"event_repeat_freq_type";s:1:"0";s:19:"event_repeat_on_num";s:1:"1";s:19:"event_repeat_on_day";s:1:"0";s:20:"event_repeat_on_freq";s:1:"0";}',
     '0', '1800', '0', NULL, '0', '0', '0', 0, '1', '10', 'encounters|notes'
 );
+#EndIf
+
+-- A payer is an OpenEMR insurance company, whatever its id. The old system's
+-- code was three characters, which for a site whose codes are its company ids
+-- allowed only companies 1 to 999 and cut a longer id short in the account
+-- file. Databases from the 7.0.2 module, and from this module before the
+-- payer code page, have the narrow columns.
+#IfNotColumnType cmsvt_hospfile insurancekey varchar(11)
+ALTER TABLE `cmsvt_hospfile` MODIFY `insurancekey` VARCHAR(11) COMMENT 'insurance_companies.id';
+#EndIf
+
+#IfNotColumnType cmsvt_actfile prins varchar(11)
+ALTER TABLE `cmsvt_actfile` MODIFY `prins` VARCHAR(11) COMMENT 'primary insurance: insurance_companies.id';
+#EndIf
+
+#IfNotColumnType cmsvt_actfile seins varchar(11)
+ALTER TABLE `cmsvt_actfile` MODIFY `seins` VARCHAR(11) COMMENT 'secondary insurance: insurance_companies.id';
 #EndIf

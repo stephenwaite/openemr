@@ -31,8 +31,8 @@ final class DatabaseAccountFile implements AccountFile
     private const TEXT_COLUMNS = [
         'actno' => 12, 'garname' => 35, 'billadd' => 30, 'street' => 50, 'city' => 25, 'state' => 2,
         'zip5' => 5, 'zip4' => 4, 'phone' => 12, 'sex' => 1, 'relate' => 2, 'mstat' => 1, 'dob' => 8,
-        'prmplr' => 4, 'prins' => 3, 'prassign' => 1, 'proffice' => 4, 'prgroup' => 10, 'pripol' => 20,
-        'prname' => 35, 'prrelate' => 2, 'semplr' => 4, 'seins' => 3, 'seassign' => 1, 'seoffice' => 4,
+        'prmplr' => 4, 'prins' => 11, 'prassign' => 1, 'proffice' => 4, 'prgroup' => 10, 'pripol' => 20,
+        'prname' => 35, 'prrelate' => 2, 'semplr' => 4, 'seins' => 11, 'seassign' => 1, 'seoffice' => 4,
         'segroup' => 15, 'secpol' => 20, 'sename' => 35, 'serelate' => 2, 'inspend' => 7, 'lastbill' => 8,
         'assignm' => 1, 'private' => 1, 'garno' => 10, 'prgrpname' => 20, 'segrpname' => 20, 'namekey' => 3,
     ];

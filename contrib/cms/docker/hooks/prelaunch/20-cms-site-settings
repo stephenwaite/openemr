@@ -6,8 +6,9 @@
 #   1. oe-module-cmsvt's table.sql (CREATE TABLE IF NOT EXISTS)
 #   2. ${CMS_CONFIG_ROOT}/sql/all-sites.sql
 #   3. ${CMS_CONFIG_ROOT}/sql/<site>.sql
-#   4. oe-module-gifford-charges's table.sql, on the sites where that module
-#      is installed: a new image can read a column the site's tables lack
+#   4. oe-module-gifford-charges's and oe-module-rrmc-charges's table.sql, on
+#      the sites where the module is installed: a new image can read a column
+#      the site's tables lack
 # Each file is applied to a site once; a checksum in sites/<site>/cms-applied/
 # records it, so later starts don't overwrite changes made in OpenEMR. Edit a
 # file and it is applied again at the next start.
@@ -114,6 +115,7 @@ for site_dir in "${oe_root}"/sites/*/; do
     apply_once "${site}" "${site_dir}" "${config_root}/sql/all-sites.sql" all-sites
     apply_once "${site}" "${site_dir}" "${config_root}/sql/${site}.sql" "site-${site}"
     apply_module_once "${site}" "${site_dir}" oe-module-gifford-charges gifford-table
+    apply_module_once "${site}" "${site_dir}" oe-module-rrmc-charges rrmc-table
     edi_control_range "${site}" "${site_dir}"
 done
 

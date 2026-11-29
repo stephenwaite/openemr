@@ -5,9 +5,11 @@
  * keeps what step 3 last built from RRMC's file, so the row from before this
  * file is compared with the account built from it.
  *
- * The account file's columns are narrower than what step 3 holds (a company
- * id over 999, a group number over 10 characters), so both sides are cut to
- * the columns' widths first. 7.0.2 saved the primary's policy number as the
+ * The account file's columns are narrower than what step 3 holds (a group
+ * number over 10 characters), so both sides are cut to the columns' widths
+ * first. A company id over 999 used to be cut to three characters as well; a
+ * stored three-character code that is the start of a longer id is that id.
+ * 7.0.2 saved the primary's policy number as the
  * secondary's; for a secondary whose stored policy number is the primary's,
  * the number says nothing: a changed company or group number is still a
  * change, the rest cannot be told.
@@ -28,7 +30,7 @@ use Cmsvt\OpenEMR\Modules\RrmcCharges\Account\LegacyCode;
 
 final class SentBefore
 {
-    private const COMPANY_WIDTH = 3;
+    private const OLD_COMPANY_WIDTH = 3;
     private const POLICY_WIDTH = 20;
     private const PRIMARY_GROUP_WIDTH = 10;
     private const SECONDARY_GROUP_WIDTH = 15;
@@ -62,7 +64,10 @@ final class SentBefore
 
     private static function company(string $before, string $now): bool
     {
-        return LegacyCode::same(trim($before), trim(substr(trim($now), 0, self::COMPANY_WIDTH)));
+        $before = trim($before);
+        $now = trim($now);
+        return LegacyCode::same($before, $now)
+            || (strlen($before) === self::OLD_COMPANY_WIDTH && strlen($now) > self::OLD_COMPANY_WIDTH && str_starts_with($now, $before));
     }
 
     private static function text(string $before, string $now, int $width): bool
