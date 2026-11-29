@@ -75,6 +75,7 @@ final class PatientUpdater implements PatientUpdates
      * @param string $mrn the MRN zero-filled to eight
      * @param string $patientDob MMDDYY
      * @param string $patientSex F or M
+     * @param ?AccountRecord $previous the account file's row before this file
      * @return list<string> errfile248 lines
      */
     public function update(
@@ -84,6 +85,7 @@ final class PatientUpdater implements PatientUpdates
         string $patientDob,
         string $patientSex,
         ReferringDoctor $doctor,
+        ?AccountRecord $previous = null,
     ): array {
         $this->errors = [];
         $today = $this->clock->now();
@@ -144,7 +146,7 @@ final class PatientUpdater implements PatientUpdates
         foreach (['primary', 'secondary'] as $type) {
             $currentPolicy = is_array($policies[$type] ?? null) && is_array($policies[$type]['current'] ?? null)
                 ? $policies[$type]['current'] : null;
-            $this->updatePolicy($file, $account, $mrn, $pid, $ssn, $type, $record, $currentPolicy);
+            $this->updatePolicy($file, $account, $previous, $mrn, $pid, $ssn, $type, $record, $currentPolicy);
         }
         return $this->errors;
     }
@@ -156,6 +158,7 @@ final class PatientUpdater implements PatientUpdates
     private function updatePolicy(
         ChargeFileAccount $file,
         AccountRecord $account,
+        ?AccountRecord $previous,
         string $mrn,
         int $pid,
         string $ssn,
@@ -223,26 +226,65 @@ final class PatientUpdater implements PatientUpdates
             'subscriber_employer_country' => 'USA',
         ];
 
-        if ($current !== null) {
-            if (PolicyMatch::same($current, $companyId, $data['policy_number'], $data['group_number'])) {
-                return;
-            }
-            if (self::text($current['date'] ?? null) === $data['date']) {
-                $this->errors[] = 'Failed to save insurance for patient MRN ' . $mrn . ' for type ' . $type
-                    . ' detailed error Insurance has same start date which is not allowed by OpenEMR';
-                return;
-            }
-            $current['date_end'] = $data['date'];
+        $decision = PolicyChange::decide(
+            $current,
+            $companyId,
+            $data['policy_number'],
+            $data['group_number'],
+            SentBefore::same($previous, $account, $primary),
+            self::firstService($file),
+            $this->clock->now(),
+        );
+        $saves = match ($decision->action) {
+            PolicyAction::Add, PolicyAction::Replace => true,
+            PolicyAction::Leave, PolicyAction::LeaveEdited => false,
+            PolicyAction::LeaveUnsure => $this->report('Insurance on file differs for patient MRN ' . $mrn . ' for type ' . $type
+                . ' and the account file cannot tell whether RRMC changed it: left as it is, please check'),
+            PolicyAction::Refuse => $this->report('Failed to save insurance for patient MRN ' . $mrn . ' for type ' . $type
+                . ' detailed error ' . $decision->reason),
+        };
+        if (!$saves || $decision->start === null) {
+            return;
+        }
+        $data['date'] = $decision->start->format('Y-m-d');
+        if ($current !== null && $decision->priorEnd !== null) {
+            $current['date_end'] = $decision->priorEnd->format('Y-m-d');
             $ended = $this->insurance->update($current);
             if ($ended instanceof ProcessingResult && $ended->hasErrors()) {
                 $this->errors[] = 'Failed to end insurance for patient MRN ' . $mrn . ' for type ' . $type . self::problems($ended);
                 return;
             }
+            $this->errors[] = 'Insurance changed for patient MRN ' . $mrn . ' for type ' . $type . ': the policy on file ended '
+                . $current['date_end'] . ', the new one starts ' . $data['date'];
         }
         $inserted = $this->insurance->insert($data);
         if ($inserted->hasErrors()) {
             $this->errors[] = 'Failed to save insurance for patient MRN ' . $mrn . ' for type ' . $type . self::problems($inserted);
         }
+    }
+
+    /** Adds an errfile248 line; false, for a policy that is not saved. */
+    private function report(string $line): bool
+    {
+        $this->errors[] = $line;
+        return false;
+    }
+
+    /** The patient's earliest date of service in the file; charges count before their cancels. */
+    private static function firstService(ChargeFileAccount $file): ?\DateTimeImmutable
+    {
+        $first = null;
+        foreach ([false, true] as $cancels) {
+            foreach ($file->charges as $charge) {
+                if ($charge->isCancel() === $cancels && $charge->dateOfService !== null && ($first === null || $charge->dateOfService < $first)) {
+                    $first = $charge->dateOfService;
+                }
+            }
+            if ($first !== null) {
+                return $first;
+            }
+        }
+        return null;
     }
 
     /**

@@ -84,8 +84,20 @@ The port is in progress. Done so far:
 
 - Step 3, `cmsvt:rri-248` (rrmc006): accounts, ordfile, work comp and
   email/authorization rows, and the patient and insurance update
-  (`Patient\PatientUpdater`: every policy's subscriber is the patient, a new
-  policy starts January 1). Writes `ordfiles/ordfile-<time>` and, when there
+  (`Patient\PatientUpdater`: every policy's subscriber is the patient, a
+  patient's first policy of a type starts January 1). A policy that is the
+  one on file, apart from the spaces around its numbers, is left alone
+  (`Patient\PolicyMatch`). When it differs (`Patient\PolicyChange`): if RRMC
+  sent the same in its last file (the account file remembers it,
+  `Patient\SentBefore`), the policy on file was changed in OpenEMR and stays,
+  with no message; if RRMC sent something new, the policy on file ends the
+  day before the patient's first date of service in the file and the new one
+  starts on that date, listed in errfile248; if the account file cannot tell
+  (a new account, or a secondary whose policy number 7.0.2 saved as the
+  primary's) the policy stays and errfile248 asks for a check, once; if the
+  date of service is on or before the start of the policy on file, nothing
+  is saved and errfile248 says so. 7.0.2 started every policy January 1 and
+  refused the second change of a year at every visit. Writes `ordfiles/ordfile-<time>` and, when there
   is anything to report, `errors/errfile248-<time>` (smart edits) and
   `errors/err248-<time>` (bad insurance information from RRMC).
 

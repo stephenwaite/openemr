@@ -21,6 +21,7 @@ use Cmsvt\OpenEMR\Modules\RrmcCharges\Lookup\ReferringDoctor;
 interface PatientUpdates
 {
     /**
+     * @param ?AccountRecord $previous the account file's row before this file (what RRMC sent last time)
      * @return list<string> errfile248 lines
      */
     public function update(
@@ -30,5 +31,6 @@ interface PatientUpdates
         string $patientDob,
         string $patientSex,
         ReferringDoctor $doctor,
+        ?AccountRecord $previous = null,
     ): array;
 }

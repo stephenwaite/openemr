@@ -101,7 +101,7 @@ final readonly class StepThree
                 if ($emailAuth !== null) {
                     $this->files->saveEmailAuth($emailAuth);
                 }
-                array_push($errors, ...$this->patients->update($file, $account, $built->mrn, $built->patientDob, $built->patientSex, $doctor));
+                array_push($errors, ...$this->patients->update($file, $account, $built->mrn, $built->patientDob, $built->patientSex, $doctor, $built->existing));
             }
             if ($advance !== null) {
                 $advance();

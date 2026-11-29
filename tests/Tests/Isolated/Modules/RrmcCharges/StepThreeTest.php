@@ -195,7 +195,7 @@ final class StepThreeTest extends TestCase
             {
             }
 
-            public function update(ChargeFileAccount $file, AccountRecord $account, string $mrn, string $patientDob, string $patientSex, ReferringDoctor $doctor): array
+            public function update(ChargeFileAccount $file, AccountRecord $account, string $mrn, string $patientDob, string $patientSex, ReferringDoctor $doctor, ?AccountRecord $previous = null): array
             {
                 $this->test->record('patient ' . $mrn);
                 return $mrn === '00222222' ? ['Failed to save patient for MRN 00222222: system error'] : [];
