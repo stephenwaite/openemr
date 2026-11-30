@@ -369,6 +369,50 @@ class ChargePosterTest extends TestCase
         ));
     }
 
+    public function testAVisitWithAPriorAuthorizationGetsItOnItsMiscBillingOptions(): void
+    {
+        [$authorized, $workComp, $tooLong] = $this->stage([
+            $this->row(['enc_auth_num' => ' A123456789 ']),
+            $this->row([
+                // Other days, so the same code is not taken for a repeat procedure.
+                'encounter_num' => 'GW-' . $this->token,
+                'enc_admit_date' => '08/21/2026',
+                'chg_dos' => '08/21/2026',
+                'chg_accession' => 'W' . $this->token,
+                'enc_workcomp' => 'Y',
+                'enc_accident_date' => '08/01/2026',
+                'enc_auth_num' => 'WC998877',
+            ]),
+            $this->row([
+                'encounter_num' => 'GL-' . $this->token,
+                'enc_admit_date' => '08/22/2026',
+                'chg_dos' => '08/22/2026',
+                'chg_accession' => 'L' . $this->token,
+                'enc_auth_num' => '123456789012345678901',
+            ]),
+        ]);
+
+        $this->post();
+
+        $options = static fn (array $line): array => array_map(
+            static fn (array $r): array => array_values(array_map(self::text(...), $r)),
+            QueryUtils::fetchRecords(
+                'SELECT m.`prior_auth_number`, m.`employment_related`, m.`auto_accident`, m.`other_accident`,'
+                . ' m.`box_15_date_qual`, m.`date_initial_treatment`'
+                . ' FROM `forms` AS f JOIN `form_misc_billing_options` AS m ON m.`id` = f.`form_id`'
+                . " WHERE f.`encounter` = ? AND f.`formdir` = 'misc_billing_options'",
+                [$line['encounter']]
+            )
+        );
+        $plain = $this->line($authorized);
+        $accident = $this->line($workComp);
+        $long = $this->line($tooLong);
+        $this->assertSame(['posted', 'posted', 'posted'], [$plain['status'], $accident['status'], $long['status']]);
+        $this->assertSame([['A123456789', '0', '0', '0', '', '']], $options($plain), 'the number alone, no accident cause');
+        $this->assertSame([['WC998877', '1', '0', '0', '439', '2026-08-01']], $options($accident), 'one form for both');
+        $this->assertSame([], $options($long), 'a number the form cannot hold is left for a person');
+    }
+
     public function testAnAccidentVisitWithNoAccidentDateIsHeldUntilAPersonPostsItAnyway(): void
     {
         [$lineId] = $this->stage([$this->row(['enc_workcomp' => 'Y'])]);

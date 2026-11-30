@@ -76,6 +76,11 @@ in one transaction:
   **Post it** posts it with the cause set, and a person then adds the date or the state on
   the encounter's Misc Billing Options before the claim goes. An encounter that already
   exists is left as it is.
+- **Prior authorization:** a new encounter also gets a Misc Billing Options form when the
+  file gives an authorization number (`enc_auth_num`), with it in Prior Auth Number, so
+  the 837P carries `REF*G1`. On an accident claim it goes on the same form as the cause.
+  A number longer than the form's 20 characters is left off for a person to deal with.
+  An encounter that already exists is left as it is.
 - **Billing:** the visit's first two diagnoses (`enc_dx_codes`) the encounter does not have yet, then the
   charge, unbilled, so it is in the Billing Manager. A code priced on the site with
   modifier 26 (standard price level) is billed as code-26, Gifford's modifiers after it

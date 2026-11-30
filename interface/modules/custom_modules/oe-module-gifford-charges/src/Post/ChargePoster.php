@@ -413,10 +413,12 @@ final readonly class ChargePoster
                     : 0;
                 $encounter = $this->site->createEncounter($pid, $visit, $dateOfService, $ready[0]['providerId'], $referrer, $placeOfService, $settings);
                 $result->encountersCreated++;
-                // An accident claim needs its cause and accident date on the claim.
+                // An accident claim needs its cause and accident date on the claim, and any
+                // claim the prior authorization number Gifford sent.
                 $accident = AccidentOptions::forVisit($visit, isset($companies[1]) ? $this->site->claimType($companies[1]) : '');
-                if ($accident !== null) {
-                    $this->site->addAccidentOptions($pid, $encounter, $accident);
+                $priorAuthorization = PriorAuthorization::forForm($visit->authorizationNumber);
+                if ($accident !== null || $priorAuthorization !== '') {
+                    $this->site->addBillingOptions($pid, $encounter, $accident, $priorAuthorization);
                 }
             }
             foreach ($ready as $r) {
