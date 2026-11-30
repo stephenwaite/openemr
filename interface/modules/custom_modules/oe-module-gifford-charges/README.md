@@ -229,6 +229,23 @@ For users with Accounting > Billing (write):
   `changed_code`).
 - **Post ready lines now** runs posting without waiting for the hour.
 
+## The report of a posted charge (on the encounter)
+
+A report is kept with its charge line and nowhere else in the chart. Once the charge has
+posted, the encounter page shows it above the visit summary (for users with Accounting >
+Billing, on an encounter posted from a Gifford file that sent a report): a line per
+accession, `Radiology Report: Accession 123456 (71046)`, which opens to the report with
+its status, signed time and the radiologist Gifford named. When a later file sent the
+accession again with a changed report (an addendum), each version is shown, oldest
+first.
+
+**Print Radiology Report** under them opens `public/report.php` in a new window: for
+each accession, the patient, date of birth, medical record number, claim ID
+(pid-encounter, as the Billing Manager shows it), date of service, accession, procedure
+codes as posted, the radiologist and the report, one accession to a page when printed.
+**Print** there sends it to the printer or to a PDF, for a payer that asks for the
+report (an accident or work comp claim).
+
 ## Setting it up on a site
 
 1. Modules > Manage Modules: register, install and enable **Gifford Charge Import**.

@@ -1,0 +1,53 @@
+{# The reports of a posted encounter, to read or print. `patient` is null when the encounter does not exist; `reports` is a list of EncounterReport. #}
+<html>
+<head>
+    <title>{{ 'Radiology Report'|xlt }}</title>
+    {{ setupHeader() }}
+    <style>
+        .gifford-report-text { white-space: pre-wrap; font-size: 0.9rem; }
+        @media print {
+            .gifford-report-text { border: 0 !important; padding: 0 !important; }
+            .gifford-accession { page-break-inside: auto; }
+            .gifford-accession + .gifford-accession { page-break-before: always; }
+        }
+    </style>
+</head>
+<body class="body_top">
+<div class="container">
+{% if patient is null or reports is empty %}
+    <div class="alert alert-warning mt-3">{{ 'No radiology report was sent with the charges of this encounter.'|xlt }}</div>
+{% else %}
+    <div class="d-print-none mt-2 mb-3">
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">{{ 'Print'|xlt }}</button>
+    </div>
+    {% for accession in reports %}
+        <div class="gifford-accession mb-4">
+            <h4>{{ 'Radiology Report'|xlt }}</h4>
+            <table class="table table-sm table-borderless w-auto mb-2">
+                <tr><th class="py-0 pl-0">{{ 'Patient'|xlt }}</th><td class="py-0">{{ patient.name|text }}</td></tr>
+                <tr><th class="py-0 pl-0">{{ 'Date of Birth'|xlt }}</th><td class="py-0">{{ patient.dob|shortDate|text }}</td></tr>
+                <tr><th class="py-0 pl-0">{{ 'Medical Record Number'|xlt }}</th><td class="py-0">{{ patient.mrn|text }}</td></tr>
+                <tr><th class="py-0 pl-0">{{ 'Claim ID'|xlt }}</th><td class="py-0">{{ pid|text }}-{{ encounter|text }}</td></tr>
+                <tr><th class="py-0 pl-0">{{ 'Date of Service'|xlt }}</th><td class="py-0">{{ (accession.dateOfService ?: patient.encounterDate)|shortDate|text }}</td></tr>
+                <tr><th class="py-0 pl-0">{{ 'Accession'|xlt }}</th><td class="py-0">{{ accession.accession|text }}</td></tr>
+                <tr><th class="py-0 pl-0">{{ 'Procedure'|xlt }}</th><td class="py-0">{{ accession.codes|join(', ')|text }}</td></tr>
+                {% if accession.radiologist or accession.radiologistNpi %}
+                    <tr><th class="py-0 pl-0">{{ 'Radiologist'|xlt }}</th><td class="py-0">{{ accession.radiologist|text }}{% if accession.radiologistNpi %} ({{ 'NPI'|xlt }} {{ accession.radiologistNpi|text }}){% endif %}</td></tr>
+                {% endif %}
+            </table>
+            {% if accession.reports|length > 1 %}
+                <p class="small text-muted d-print-none">{{ 'Gifford sent this report more than once with changes. Each version follows, oldest first.'|xlt }}</p>
+            {% endif %}
+            {% for report in accession.reports %}
+                <div class="small">
+                    {% if report.status %}{{ 'Report status'|xlt }}: {{ report.status|text }}.{% endif %}
+                    {% if report.signed %}{{ 'Signed on'|xlt }} {{ report.signed|text }}.{% endif %}
+                </div>
+                <pre class="gifford-report-text border rounded p-2">{{ report.text|text }}</pre>
+            {% endfor %}
+        </div>
+    {% endfor %}
+{% endif %}
+</div>
+</body>
+</html>
