@@ -89,7 +89,10 @@ in one transaction:
   encounter (the coders put two on a charge at most).
 
 A line is **held**, with the reason in `gifford_charge_line.problems_json`, when the row
-has problems, a payer mnemonic is not mapped, the rendering NPI is not a provider on the
+has problems, a payer mnemonic is not mapped, a payer's insurance company has no address
+(street, city, state and zip; it posts by itself once the address is added under Admin >
+Practice > Insurance Companies), the visit has a policy under one of Gifford's generic
+payers that no one has chosen the patient's insurance company for yet (see Payers), the rendering NPI is not a provider on the
 site, the visit's lines (or its posted encounter) disagree on place of service, the code
 has no price, the visit has no encounter yet and `prov_ref_npi` is not a 10-digit NPI (no referring
 provider for the claim; held until a person posts it anyway, then adds the provider on the
@@ -209,8 +212,14 @@ For users with Accounting > Billing (write):
 
 - **Unmapped payers:** each payer mnemonic on held lines with no insurance company,
   with Gifford's name, how many lines it holds and when it was first seen. Map it to an
-  existing company, or create it as a paper payer (Gifford's name and an insurance
-  type; billers add the address and payer ID later). Its lines post on the next run.
+  existing company, or create it: Gifford's name, an insurance type and the address, which
+  is filled in with the one Gifford sends for that payer, plus a payer ID and an X12
+  partner unless it is billed on paper. A company cannot be created without an address.
+  Its lines post on the next run.
+- **Generic payers:** a held line of a visit with a policy under GENCOMM, GENWORKCOM,
+  GENMCD or GENMCRADV has a list of the site's insurance companies beside it. **Use this
+  insurance** bills that policy to the company chosen, for this visit and for the patient's
+  later visits with the same member id (see Payers).
 - **Held lines:** file, line, patient, MRN, visit, date, code, accession and why each is
   held. **Skip** marks a line never to be posted; **Post it** releases a line held as a
   corrected re-send so it posts on the next run (fix or void the earlier charge in the
@@ -292,6 +301,16 @@ and insurance types the file names must exist on the site.
     docker compose exec -T -u apache openemr php /var/www/localhost/htdocs/openemr/bin/console gifford:payer-import --site=2400 --file=/tmp/payer-crosswalk.csv --dry-run
 
 then again without `--dry-run`. A mnemonic already mapped is left alone, so billers'
-changes to a company (a paper payer's address and payer ID, once its first claim comes
-up) are kept, and running it again only adds new mnemonics. A mapped company that was
-deleted is created again.
+changes to a company are kept, and running it again only adds new mnemonics. A mapped
+company that was deleted is created again. A paper payer from the crosswalk has a name
+only: its charges are held until someone gives the company an address.
+
+**Generic payers.** GENCOMM, GENWORKCOM, GENMCD and GENMCRADV are Gifford's catch-alls: the
+file sends the mnemonic and a member id, never the real payer's name or address, so no
+claim can be built from one, whatever company the mnemonic is mapped to. A visit with such
+a policy is held until a biller or coder chooses the patient's insurance company for it on
+Fees > Gifford Charges. The choice is kept by patient (MRN), mnemonic and member id
+(`gifford_patient_payer`) and the policy posts under the company chosen; the patient's
+later visits with that policy post by themselves. GENBCBS is not one of these: it is
+billed to the local Blue plan. Needs the module's `table.sql` run again (table
+`gifford_patient_payer`).

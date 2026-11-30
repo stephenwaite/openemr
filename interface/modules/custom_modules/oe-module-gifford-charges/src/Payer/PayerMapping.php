@@ -15,8 +15,10 @@ declare(strict_types=1);
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Payer;
 
 /**
- * An electronic payer has a payer ID, an X12 partner and an address; a paper payer
- * has none of them (billers fill them in when its first claim comes up).
+ * An electronic payer has a payer ID, an X12 partner and an address. A paper payer from
+ * the crosswalk has none of them (null) and its charges are held until it has an address;
+ * one a person creates on the review page has its address, with the payer ID '' and the
+ * partner 0 when it is billed on paper.
  */
 final readonly class PayerMapping
 {

@@ -17,11 +17,11 @@ require_once __DIR__ . '/../../../../globals.php';
 
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Globals\GiffordGlobals;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\NewPayer;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerChange;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerChangeKind;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerImporter;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
-use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMapping;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PostSettings;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReviewRepository;
@@ -31,6 +31,7 @@ use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Common\Csrf\CsrfUtils;
 use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\Common\Http\CurrentRequest;
+use OpenEMR\Common\Session\SessionWrapperFactory;
 use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Services\InsuranceCompanyService;
 use Twig\Loader\FilesystemLoader;
@@ -66,16 +67,37 @@ if ($request->isMethod('POST')) {
             $messages[] = ['success', sprintf(xl('%s mapped. Its held lines post on the next run.'), $mnemonic)];
             break;
         case 'paper':
-            $name = trim($form->getString('gifford_name'));
-            $type = $form->getInt('ins_type_code');
-            if ($mnemonic === '' || $name === '' || $type <= 0) {
-                $messages[] = ['danger', xl('A paper payer needs a name and an insurance type.')];
+            $partnerId = $form->getInt('x12_partner_id');
+            if ($partnerId > 0 && QueryUtils::fetchSingleValue('SELECT `id` FROM `x12_partners` WHERE `id` = ?', 'id', [$partnerId]) === null) {
+                $messages[] = ['danger', xl('Choose an X12 partner from the list.')];
+                break;
+            }
+            $payer = NewPayer::fromForm(
+                $mnemonic,
+                $form->getString('gifford_name'),
+                $form->getInt('ins_type_code'),
+                $form->getString('street'),
+                $form->getString('city'),
+                $form->getString('state'),
+                $form->getString('zip'),
+                $form->getString('payer_id'),
+                $partnerId,
+            );
+            if ($payer->missing() !== []) {
+                $messages[] = ['danger', xl('A new payer needs') . ' ' . implode(', ', $payer->missing()) . '.'];
                 break;
             }
             (new PayerImporter(new InsuranceCompanyService(), $clock, $payers))->apply([
-                new PayerChange(PayerChangeKind::Create, new PayerMapping($mnemonic, $name, $type, null), null),
+                new PayerChange(PayerChangeKind::Create, $payer->mapping(), null),
             ]);
-            $messages[] = ['success', sprintf(xl('%s created as a paper payer and mapped. Add its address and payer ID when its first claim comes up.'), $mnemonic)];
+            $messages[] = ['success', sprintf(xl('%s created and mapped. Its held lines post on the next run.'), $mnemonic)];
+            break;
+        case 'choose_payer':
+            $authUser = SessionWrapperFactory::getInstance()->getActiveSession()->get('authUserID');
+            $errors = $review->choosePayer($lineId, $form->getInt('rank'), $form->getInt('insurance_company_id'), is_numeric($authUser) ? (int) $authUser : 0, $now);
+            $messages[] = $errors === []
+                ? ['success', xl('Insurance chosen. The visit posts with it on the next run, and so do the patient\'s later visits with that policy.')]
+                : ['danger', xl('Not saved') . ': ' . implode('; ', $errors)];
             break;
         case 'skip':
             $messages[] = $review->skip($lineId, $now)
@@ -119,6 +141,13 @@ foreach (QueryUtils::fetchRecords('SELECT `id`, `type` FROM `insurance_type_code
     }
 }
 
+$partners = [];
+foreach (QueryUtils::fetchRecords('SELECT `id`, `name` FROM `x12_partners` ORDER BY `name`, `id`') as $row) {
+    if (is_numeric($row['id'] ?? null) && is_string($row['name'] ?? null)) {
+        $partners[] = ['id' => (int) $row['id'], 'label' => $row['name']];
+    }
+}
+
 $twig = ServiceContainer::getTwig();
 $loader = $twig->getLoader();
 if (!$loader instanceof FilesystemLoader) {
@@ -131,5 +160,6 @@ echo $twig->render('@gifford/review.html.twig', [
     'unmappedPayers' => $review->unmappedPayers(),
     'companies' => $review->insuranceCompanies(),
     'insuranceTypes' => $insuranceTypes,
+    'partners' => $partners,
     'heldLines' => $review->heldLines(),
 ]);

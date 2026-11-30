@@ -16,6 +16,7 @@ namespace OpenEMR\Tests\Services\Modules\GiffordCharges;
 
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\Address;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\ElectronicPayer;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\NewPayer;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerChange;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerChangeKind;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerCrosswalkException;
@@ -157,6 +158,25 @@ class PayerImporterTest extends TestCase
             'insurance_company_id',
             ['GONE' . $this->token]
         )));
+    }
+
+    public function testAPayerCreatedOnTheReviewPageHasItsAddressAndNoPartnerWhenBilledOnPaper(): void
+    {
+        $payer = NewPayer::fromForm('rev' . $this->token, ' REVIEW PAYER ', 17, 'PO BOX 21172', 'EAGAN', 'mn', '55121-1172', '', 0);
+        $this->assertSame([], $payer->missing());
+
+        $created = $this->importer()->apply([new PayerChange(PayerChangeKind::Create, $payer->mapping(), null)]);
+
+        $id = $created['REV' . $this->token];
+        $this->assertSame(
+            ['REVIEW PAYER', '', '0', 'PO BOX 21172', 'EAGAN', 'MN', '55121', '1172'],
+            array_map(self::text(...), array_values(QueryUtils::querySingleRow(
+                "SELECT c.`name`, COALESCE(c.`cms_id`, '') AS payer_id, COALESCE(c.`x12_default_partner_id`, '') AS partner,"
+                . ' a.`line1`, a.`city`, a.`state`, a.`zip`, a.`plus_four`'
+                . ' FROM `insurance_companies` AS c JOIN `addresses` AS a ON a.`foreign_id` = c.`id` WHERE c.`id` = ?',
+                [$id]
+            ) ?: []))
+        );
     }
 
     public function testAPartnerOrTypeTheSiteLacksStopsThePlan(): void

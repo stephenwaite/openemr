@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace OpenEMR\Tests\Services\Modules\GiffordCharges;
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\Address;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
@@ -109,6 +110,31 @@ class ReviewRepositoryTest extends TestCase
                 's',
                 [$this->batchId]
             )
+        );
+    }
+
+    public function testAnUnmappedPayerCarriesTheAddressGiffordSends(): void
+    {
+        $this->stageHeld([
+            // The first line has no address; a later one of the same payer does.
+            [$this->row('ADR' . $this->token, 'A5' . $this->token), ['payer ADR is not mapped to an insurance company']],
+            [
+                $this->row('ADR' . $this->token, 'A6' . $this->token) + [
+                    'ins1_payer_addr1' => 'PO BOX 21172',
+                    'ins1_payer_city' => 'EAGAN',
+                    'ins1_payer_state' => 'MN',
+                    'ins1_payer_zip' => '55121',
+                ],
+                ['payer ADR is not mapped to an insurance company'],
+            ],
+        ]);
+        $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
+
+        $payers = array_values(array_filter($review->unmappedPayers(), fn (UnmappedPayer $p): bool => $p->mnemonic === 'ADR' . $this->token));
+
+        $this->assertEquals(
+            [new UnmappedPayer('ADR' . $this->token, 'NEW PLAN', 2, '2026-10-22 10:00:00', new Address('PO BOX 21172', '', 'EAGAN', 'MN', '55121'))],
+            $payers
         );
     }
 

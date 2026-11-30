@@ -140,3 +140,17 @@ CREATE TABLE IF NOT EXISTS `gifford_measure_suggestion` (
     `created_at` DATETIME NOT NULL,
     PRIMARY KEY (`accession`)
 ) ENGINE=InnoDB;
+
+-- The insurance company a person chose for a patient's policy that Gifford sends under a
+-- generic payer (GENCOMM, GENWORKCOM, GENMCD, GENMCRADV: a mnemonic with no payer name or
+-- address behind it). A visit with such a policy is held on Fees > Gifford Charges until the
+-- choice is made; later visits with the same policy use it.
+CREATE TABLE IF NOT EXISTS `gifford_patient_payer` (
+    `mrn` VARCHAR(32) NOT NULL COMMENT 'pat_mrn',
+    `mnemonic` VARCHAR(32) NOT NULL COMMENT 'the generic Gifford payer mnemonic, upper case',
+    `member_id` VARCHAR(255) NOT NULL COMMENT 'insN_member_id as Gifford sends it',
+    `insurance_company_id` INT NOT NULL COMMENT 'insurance_companies.id the policy is billed to',
+    `chosen_by` INT NULL COMMENT 'users.id',
+    `chosen_at` DATETIME NOT NULL,
+    PRIMARY KEY (`mrn`, `mnemonic`, `member_id`)
+) ENGINE=InnoDB;

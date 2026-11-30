@@ -302,6 +302,30 @@ final class SiteWriter
     }
 
     /**
+     * Whether the insurance company has an address a claim can carry: street, city, state
+     * and a zip of at least five digits.
+     */
+    public function companyHasAddress(int $insuranceCompanyId): bool
+    {
+        $rows = QueryUtils::fetchRecords(
+            'SELECT `line1`, `city`, `state`, `zip` FROM `addresses` WHERE `foreign_id` = ? ORDER BY `id`',
+            [$insuranceCompanyId]
+        );
+        foreach ($rows as $row) {
+            $filled = array_filter(
+                [$row['line1'] ?? null, $row['city'] ?? null, $row['state'] ?? null],
+                static fn (mixed $value): bool => is_string($value) && trim($value) !== ''
+            );
+            $zip = is_string($row['zip'] ?? null) ? preg_replace('/\D/', '', $row['zip']) : '';
+            if (count($filled) === 3 && strlen((string) $zip) >= 5) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The insurance company's claim filing indicator (WC, AM, MB ...), '' when its type has none.
      */
     public function claimType(int $insuranceCompanyId): string

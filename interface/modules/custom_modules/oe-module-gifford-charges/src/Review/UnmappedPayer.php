@@ -14,13 +14,19 @@ declare(strict_types=1);
 
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Review;
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\Address;
+
 final readonly class UnmappedPayer
 {
+    /**
+     * @param Address $address the payer's claims address as Gifford sends it; empty when it sends none
+     */
     public function __construct(
         public string $mnemonic,
         public string $giffordName,
         public int $heldLines,
         public string $firstSeen,
+        public Address $address = new Address('', '', '', '', ''),
     ) {
     }
 }

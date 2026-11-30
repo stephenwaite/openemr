@@ -31,6 +31,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PostSettings;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SiteWriter;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\HeldLine;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReviewRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\ChargeBatchRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\StagedLine;
@@ -87,7 +88,7 @@ class ChargePosterTest extends TestCase
 
         // Also when the tables are from before the newest column: table.sql adds what is missing.
         if (
-            !QueryUtils::existsTable('gifford_measure_suggestion')
+            !QueryUtils::existsTable('gifford_patient_payer')
             || QueryUtils::fetchRecords("SHOW COLUMNS FROM `gifford_charge_line` LIKE 'unique_id'") === []
         ) {
             $install = new SQLUpgradeService();
@@ -123,6 +124,7 @@ class ChargePosterTest extends TestCase
             "INSERT INTO `insurance_companies` (`id`, `name`, `cms_id`, `ins_type_code`) VALUES (?, ?, '12345', 17)",
             [$this->companyId, 'Payer ' . $this->token]
         );
+        $this->giveAddress($this->companyId);
         (new PayerMap())->set($this->payer, $this->companyId, new \DateTimeImmutable(self::NOW));
         $this->price($this->code, '26', '125.50');
         $this->price($this->code, '', '300.00');
@@ -165,8 +167,10 @@ class ChargePosterTest extends TestCase
             QueryUtils::sqlStatementThrowException('DELETE FROM `codes` WHERE `id` = ?', [$id]);
         }
         QueryUtils::sqlStatementThrowException('DELETE FROM `users` WHERE `npi` IN (?, ?)', [$this->renderingNpi, $this->referringNpi]);
+        QueryUtils::sqlStatementThrowException('DELETE FROM `addresses` WHERE `foreign_id` = ?', [$this->companyId]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `insurance_companies` WHERE `id` = ?', [$this->companyId]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_payer_map` WHERE `mnemonic` LIKE ?', ['%' . $this->token]);
+        QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_patient_payer` WHERE `member_id` LIKE ?', ['%' . $this->token]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `facility` WHERE `id` = ?', [$this->facilityId]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `icd10_dx_order_code` WHERE `short_desc` = ?', ['Test ' . $this->token]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_cci_edit` WHERE `column1` IN (?, ?)', [$this->code, $this->bareCode]);
@@ -409,6 +413,96 @@ class ChargePosterTest extends TestCase
         $this->assertSame([['A123456789', '0', '0', '0', '', '']], $options($plain), 'the number alone, no accident cause');
         $this->assertSame([['WC998877', '1', '0', '0', '439', '2026-08-01']], $options($accident), 'one form for both');
         $this->assertSame([], $options($long), 'a number the form cannot hold is left for a person');
+    }
+
+    public function testAVisitIsHeldWhileAPayersInsuranceCompanyHasNoAddress(): void
+    {
+        QueryUtils::sqlStatementThrowException('DELETE FROM `addresses` WHERE `foreign_id` = ?', [$this->companyId]);
+        [$lineId] = $this->stage([$this->row()]);
+
+        $this->post();
+
+        $this->assertSame('held', $this->line($lineId)['status']);
+        $this->assertSame(
+            [sprintf(
+                'no payer address: payer %s (TEST PAYER): insurance company %d has no address; it posts once the address is added under Admin > Practice > Insurance Companies',
+                $this->payer,
+                $this->companyId
+            )],
+            $this->problems($lineId)
+        );
+
+        // A row with only a city is no address either; the full one lets the line post by itself.
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO `addresses` (`id`, `line1`, `city`, `state`, `zip`, `foreign_id`) VALUES (?, '', 'Randolph', '', '', ?)",
+            [QueryUtils::generateId(), $this->companyId]
+        );
+        $this->post();
+        $this->assertSame('held', $this->line($lineId)['status']);
+        $this->giveAddress($this->companyId);
+        $this->post();
+        $this->assertSame('posted', $this->line($lineId)['status']);
+    }
+
+    public function testAGenericPayerHoldsTheVisitUntilAPersonChoosesThePatientsInsurance(): void
+    {
+        $generic = [
+            'ins2_rank' => '2',
+            'ins2_mnemonic' => 'GENCOMM',
+            'ins2_payer_name' => 'GENERIC COMMERCIAL',
+            'ins2_member_id' => 'G-' . $this->token,
+            'ins2_sub_name' => 'Testpatient, Ann',
+            'ins2_sub_dob' => '03/25/1964',
+            'ins2_sub_gender' => 'F',
+            'ins2_relate' => '18',
+        ];
+        [$lineId] = $this->stage([$this->row($generic)]);
+
+        $this->post();
+
+        $this->assertSame('held', $this->line($lineId)['status']);
+        $this->assertSame(
+            ["generic payer: GENCOMM (GENERIC COMMERCIAL) does not say who the payer is; choose the patient's insurance company for it on Fees > Gifford Charges, or skip the line"],
+            $this->problems($lineId)
+        );
+        $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
+        $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $lineId));
+        $this->assertSame([['rank' => 2, 'mnemonic' => 'GENCOMM', 'name' => 'GENERIC COMMERCIAL']], $held[0]->genericPayers);
+
+        // Releasing the line does not let it through: only a choice does.
+        $now = new \DateTimeImmutable(self::NOW);
+        $this->assertTrue($review->release($lineId, $now));
+        $this->post();
+        $this->assertSame('held', $this->line($lineId)['status']);
+
+        $this->assertSame(['that line has no generic payer in that place'], $review->choosePayer($lineId, 1, $this->companyId, 7, $now));
+        $this->assertSame(['choose an insurance company from the list'], $review->choosePayer($lineId, 2, 0, 7, $now));
+        $this->assertSame([], $review->choosePayer($lineId, 2, $this->companyId, 7, $now));
+        $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $lineId));
+        $this->assertSame([], $held[0]->genericPayers, 'nothing left to choose');
+        $this->post();
+
+        $line = $this->line($lineId);
+        $this->assertSame('posted', $line['status']);
+        $this->assertSame(
+            [['primary', (string) $this->companyId, '38097'], ['secondary', (string) $this->companyId, 'G-' . $this->token]],
+            array_map(self::text2(...), QueryUtils::fetchRecords(
+                "SELECT `type`, `provider`, `policy_number` FROM `insurance_data` WHERE `pid` = ? AND `provider` NOT IN ('', '0') ORDER BY `type`",
+                [$line['pid']]
+            )),
+            'the policy is on the chart under the company chosen'
+        );
+
+        // The patient's next visit with that policy posts by itself.
+        [$later] = $this->stage([$this->row($generic + [
+            'encounter_num' => 'GN-' . $this->token,
+            'enc_admit_date' => '08/21/2026',
+            'chg_dos' => '08/21/2026',
+            'chg_accession' => 'N' . $this->token,
+        ])]);
+        $this->post();
+        $this->assertSame('posted', $this->line($later)['status']);
+        $this->assertSame(['that line is no longer held'], $review->choosePayer($later, 2, $this->companyId, 7, $now));
     }
 
     public function testAnAccidentVisitWithNoAccidentDateIsHeldUntilAPersonPostsItAnyway(): void
@@ -1489,6 +1583,17 @@ class ChargePosterTest extends TestCase
             [$id, $fee]
         );
         $this->codeIds[] = $id;
+    }
+
+    /**
+     * An address a claim can carry, as the poster asks of every payer's company.
+     */
+    private function giveAddress(int $companyId): void
+    {
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO `addresses` (`id`, `line1`, `city`, `state`, `zip`, `foreign_id`) VALUES (?, 'PO BOX 1', 'Randolph', 'VT', '05060', ?)",
+            [QueryUtils::generateId(), $companyId]
+        );
     }
 
     /**

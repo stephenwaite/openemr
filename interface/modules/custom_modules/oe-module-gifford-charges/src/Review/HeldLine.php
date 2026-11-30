@@ -27,6 +27,8 @@ final readonly class HeldLine
      * @param bool $cci held by an NCCI edit, which a person can release to post anyway
      * @param bool $referrer held for want of a referring provider, which a person can release to post without one
      * @param bool $accident held as an accident claim missing its date or state, which a person can release and complete on the encounter
+     * @param list<array{rank: int, mnemonic: string, name: string}> $genericPayers the line's policies under a generic
+     *        payer that still need a person to choose the patient's insurance company
      */
     public function __construct(
         public int $id,
@@ -49,6 +51,7 @@ final readonly class HeldLine
         public bool $cci = false,
         public bool $referrer = false,
         public bool $accident = false,
+        public array $genericPayers = [],
     ) {
     }
 }

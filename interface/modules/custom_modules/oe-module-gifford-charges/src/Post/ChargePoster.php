@@ -27,6 +27,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\EncounterRecord;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\ParsedRow;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\PatientRecord;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PatientPayers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
 use OpenEMR\Common\Database\QueryUtils;
@@ -82,6 +83,9 @@ final readonly class ChargePoster
     /** The start of the problem a missing referring provider holds a line with. */
     public const REFERRER_PREFIX = 'no referring provider:';
 
+    /** The start of the problem a payer whose insurance company has no address holds a line with. */
+    public const ADDRESS_PREFIX = 'no payer address:';
+
     /** The start of the problem an accident claim missing its date or state holds a line with. */
     public const ACCIDENT_PREFIX = 'accident claim:';
 
@@ -114,6 +118,7 @@ final readonly class ChargePoster
         private MeasureRepository $measures = new MeasureRepository(),
         private CciEdits $cci = new CciEdits(),
         private ?DxRepository $dx = null,
+        private PatientPayers $patientPayers = new PatientPayers(),
     ) {
     }
 
@@ -191,9 +196,26 @@ final readonly class ChargePoster
         $companies = [];
         foreach ($first->policies as $policy) {
             $companyId = $this->payers->insuranceCompanyId($policy->payerMnemonic);
+            if (GenericPayers::holds($policy->payerMnemonic)) {
+                // Whatever the mnemonic is mapped to: the company a person chose for this policy.
+                $companyId = $this->patientPayers->find($patient->mrn, $policy->payerMnemonic, $policy->memberId);
+                if ($companyId === null) {
+                    $visitProblems[] = GenericPayers::problem($policy->payerMnemonic, $policy->payerName);
+                    continue;
+                }
+            }
             if ($companyId === null) {
                 $visitProblems[] = sprintf('payer %s (%s) is not mapped to an insurance company', $policy->payerMnemonic, $policy->payerName);
                 continue;
+            }
+            if (!$this->site->companyHasAddress($companyId)) {
+                $visitProblems[] = sprintf(
+                    '%s payer %s (%s): insurance company %d has no address; it posts once the address is added under Admin > Practice > Insurance Companies',
+                    self::ADDRESS_PREFIX,
+                    $policy->payerMnemonic,
+                    $policy->payerName,
+                    $companyId
+                );
             }
             $companies[$policy->rank] = $companyId;
         }
