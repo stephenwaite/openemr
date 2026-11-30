@@ -316,25 +316,31 @@ final class SiteWriter
     }
 
     /**
-     * The encounter's Misc Billing Options form, as a biller would fill it in for an
-     * accident claim: the cause, and box 15 "Accident" (439) with the accident date when
-     * the file gave one. The auto accident state stays blank: the file has none.
+     * The encounter's Misc Billing Options form, as a biller would fill it in: for an
+     * accident claim the cause, and box 15 "Accident" (439) with the accident date when
+     * the file gave one (the auto accident state stays blank: the file has none); and the
+     * prior authorization number when the file gave one.
+     *
+     * @param ?AccidentOptions $accident null when the visit is not an accident claim
+     * @param string $priorAuthorization '' when there is none
      */
-    public function addAccidentOptions(int $pid, int $encounter, AccidentOptions $options): void
+    public function addBillingOptions(int $pid, int $encounter, ?AccidentOptions $accident, string $priorAuthorization): void
     {
-        $date = $options->accidentDate?->format('Y-m-d');
+        $date = $accident?->accidentDate?->format('Y-m-d');
         $formId = QueryUtils::sqlInsert(
             'INSERT INTO `form_misc_billing_options` (`date`, `pid`, `user`, `groupname`, `authorized`, `activity`,'
             . ' `employment_related`, `auto_accident`, `accident_state`, `other_accident`, `box_15_date_qual`,'
-            . ' `date_initial_treatment`, `encounter`) VALUES (NOW(), ?, ?, \'Default\', 1, 1, ?, ?, \'\', ?, ?, ?, ?)',
+            . ' `date_initial_treatment`, `prior_auth_number`, `encounter`)'
+            . ' VALUES (NOW(), ?, ?, \'Default\', 1, 1, ?, ?, \'\', ?, ?, ?, ?, ?)',
             [
                 $pid,
                 self::IMPORT_USER,
-                $options->employmentRelated ? 1 : 0,
-                $options->autoAccident ? 1 : 0,
-                $options->otherAccident ? 1 : 0,
+                $accident?->employmentRelated === true ? 1 : 0,
+                $accident?->autoAccident === true ? 1 : 0,
+                $accident?->otherAccident === true ? 1 : 0,
                 $date === null ? null : '439',
                 $date,
+                $priorAuthorization === '' ? null : $priorAuthorization,
                 $encounter,
             ]
         );
