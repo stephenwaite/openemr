@@ -16,6 +16,7 @@ namespace OpenEMR\Tests\Isolated\Modules\GiffordCharges;
 
 require_once __DIR__ . '/autoload.php';
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\Address;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\ReportStatus;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
@@ -108,6 +109,22 @@ final class ChargeRowParserTest extends TestCase
         $this->assertSame('CPT4', $charge->codeType);
         $this->assertSame('93005', $charge->code);
         $this->assertSame(1, $charge->units);
+    }
+
+    #[Test]
+    public function aPolicyCarriesThePayersAddressWhenGiffordSendsOne(): void
+    {
+        $parser = new ChargeRowParser();
+        $with = $parser->parse(self::row([
+            'ins1_payer_addr1' => 'PO BOX 21172',
+            'ins1_payer_addr2' => '',
+            'ins1_payer_city' => 'EAGAN',
+            'ins1_payer_state' => 'MN',
+            'ins1_payer_zip' => '55121',
+        ]));
+
+        $this->assertEquals(new Address('PO BOX 21172', '', 'EAGAN', 'MN', '55121'), $with->policies[0]->payerAddress);
+        $this->assertEquals(new Address('', '', '', '', ''), $parser->parse(self::row())->policies[0]->payerAddress);
     }
 
     #[Test]

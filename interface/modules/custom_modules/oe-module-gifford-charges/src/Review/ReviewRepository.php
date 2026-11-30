@@ -14,9 +14,12 @@ declare(strict_types=1);
 
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Review;
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\Address;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PatientPayers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\GenericPayers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\HoldCodes;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
@@ -37,7 +40,59 @@ final readonly class ReviewRepository
     public function __construct(
         private ChargeRowParser $parser,
         private PayerMap $payers,
+        private PatientPayers $patientPayers = new PatientPayers(),
     ) {
+    }
+
+    /**
+     * The policies of a held line's row that Gifford sends under a generic payer and no
+     * person has chosen an insurance company for yet.
+     *
+     * @param array<string, string> $raw
+     * @return list<array{rank: int, mnemonic: string, name: string}>
+     */
+    private function genericPayers(string $mrn, int $lineNumber, array $raw): array
+    {
+        $waiting = [];
+        foreach ($this->parser->parse(new RawRow($lineNumber, $raw))->policies as $policy) {
+            if (GenericPayers::holds($policy->payerMnemonic) && $this->patientPayers->find($mrn, $policy->payerMnemonic, $policy->memberId) === null) {
+                $waiting[] = ['rank' => $policy->rank, 'mnemonic' => $policy->payerMnemonic, 'name' => $policy->payerName];
+            }
+        }
+
+        return $waiting;
+    }
+
+    /**
+     * The insurance company a held line's policy under a generic payer is billed to, for
+     * this visit and every later one of the patient with that policy. The line posts on the
+     * next run.
+     *
+     * @return list<string> what is wrong; [] when the choice was saved
+     */
+    public function choosePayer(int $lineId, int $rank, int $insuranceCompanyId, int $userId, \DateTimeImmutable $at): array
+    {
+        $line = QueryUtils::querySingleRow(
+            'SELECT `mrn`, `line_number`, `raw_json` FROM `gifford_charge_line` WHERE `id` = ? AND `status` = ?',
+            [$lineId, LineStatus::Held->value]
+        );
+        if (!is_array($line)) {
+            return ['that line is no longer held'];
+        }
+        $active = QueryUtils::fetchSingleValue('SELECT `id` FROM `insurance_companies` WHERE `id` = ? AND `inactive` = 0', 'id', [$insuranceCompanyId]);
+        if ($active === null) {
+            return ['choose an insurance company from the list'];
+        }
+        $parsed = $this->parser->parse(new RawRow(self::int($line['line_number'] ?? null), self::raw($line['raw_json'] ?? null)));
+        foreach ($parsed->policies as $policy) {
+            if ($policy->rank === $rank && GenericPayers::holds($policy->payerMnemonic)) {
+                $this->patientPayers->choose(self::text($line['mrn'] ?? null), $policy->payerMnemonic, $policy->memberId, $insuranceCompanyId, $userId, $at);
+
+                return [];
+            }
+        }
+
+        return ['that line has no generic payer in that place'];
     }
 
     /**
@@ -87,6 +142,7 @@ final readonly class ReviewRepository
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::REFERRER_PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, HoldCodes::PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::ACCIDENT_PREFIX)) !== [],
+                $this->genericPayers(self::text($row['mrn'] ?? null), self::int($row['line_number'] ?? null), $raw),
             );
         }
 
@@ -105,7 +161,7 @@ final readonly class ReviewRepository
             . ' JOIN `gifford_charge_batch` AS b ON b.`id` = l.`batch_id` WHERE l.`status` = ? ORDER BY l.`batch_id`',
             [LineStatus::Held->value]
         );
-        /** @var array<string, array{name: string, lines: int, first: string}> $found */
+        /** @var array<string, array{name: string, lines: int, first: string, address: Address}> $found */
         $found = [];
         $mapped = [];
         foreach ($rows as $row) {
@@ -116,15 +172,18 @@ final readonly class ReviewRepository
                 if ($mapped[$mnemonic]) {
                     continue;
                 }
-                $found[$mnemonic] ??= ['name' => $policy->payerName, 'lines' => 0, 'first' => self::text($row['received_at'] ?? null)];
+                $found[$mnemonic] ??= ['name' => $policy->payerName, 'lines' => 0, 'first' => self::text($row['received_at'] ?? null), 'address' => $policy->payerAddress];
                 $found[$mnemonic]['lines']++;
+                if ($found[$mnemonic]['address']->street === '') {
+                    $found[$mnemonic]['address'] = $policy->payerAddress;
+                }
             }
         }
         ksort($found);
 
         $payers = [];
         foreach ($found as $mnemonic => $f) {
-            $payers[] = new UnmappedPayer($mnemonic, $f['name'], $f['lines'], $f['first']);
+            $payers[] = new UnmappedPayer($mnemonic, $f['name'], $f['lines'], $f['first'], $f['address']);
         }
 
         return $payers;

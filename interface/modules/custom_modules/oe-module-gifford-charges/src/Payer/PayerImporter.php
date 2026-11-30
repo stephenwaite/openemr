@@ -48,7 +48,7 @@ final readonly class PayerImporter
             if (!isset($types[$m->insTypeCode])) {
                 $problems[] = sprintf('%s: the site has no insurance type %d', $m->mnemonic, $m->insTypeCode);
             }
-            if ($m->electronic !== null && !isset($partners[$m->electronic->x12PartnerId])) {
+            if ($m->electronic !== null && $m->electronic->x12PartnerId > 0 && !isset($partners[$m->electronic->x12PartnerId])) {
                 $problems[] = sprintf('%s: the site has no X12 partner %d', $m->mnemonic, $m->electronic->x12PartnerId);
             }
         }
@@ -109,7 +109,7 @@ final readonly class PayerImporter
             'ins_type_code' => $m->insTypeCode,
             'x12_receiver_id' => null,
             // A paper payer has no partner; the insurance company page saves "none" as ''.
-            'x12_default_partner_id' => $e->x12PartnerId ?? '',
+            'x12_default_partner_id' => $e !== null && $e->x12PartnerId > 0 ? $e->x12PartnerId : '',
             'alt_cms_id' => null,
             'line1' => $e?->address->street ?? '',
             'line2' => '',

@@ -19,6 +19,7 @@ final readonly class PolicyRecord
     /**
      * @param int $rank 1 primary, 2 secondary, 3 tertiary
      * @param string $relationship OpenEMR subscriber relationship: self, spouse, child or other
+     * @param Address $payerAddress the payer's claims address as Gifford has it; empty when the file sends none
      */
     public function __construct(
         public int $rank,
@@ -32,6 +33,7 @@ final readonly class PolicyRecord
         public ?\DateTimeImmutable $subscriberDateOfBirth,
         public string $subscriberSex,
         public string $relationship,
+        public Address $payerAddress = new Address('', '', '', '', ''),
     ) {
     }
 }

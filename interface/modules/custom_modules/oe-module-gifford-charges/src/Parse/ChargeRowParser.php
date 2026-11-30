@@ -346,6 +346,7 @@ final class ChargeRowParser
                 $subscriberDob,
                 $subscriberSex,
                 $relationship,
+                self::address($row, $prefix . 'payer'),
             );
         }
 
