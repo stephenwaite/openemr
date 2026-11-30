@@ -22,6 +22,7 @@ final class GiffordMenu
     public const URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/review.php';
     public const DX_URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/dx.php';
     public const MEASURES_URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/measures.php';
+    public const REPORT_URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/report.php';
 
     public function apply(MenuEvent $event): void
     {

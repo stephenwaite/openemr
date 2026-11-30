@@ -20,10 +20,13 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportDxCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportMeasuresCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportPayersCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Globals\GiffordGlobals;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\EncounterReportLink;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\EncounterReports;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\GiffordMenu;
 use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Events\Billing\Claim837PRulesEvent;
 use OpenEMR\Events\Command\CommandRunnerFilterEvent;
+use OpenEMR\Events\Encounter\EncounterFormsListRenderEvent;
 use OpenEMR\Events\Globals\GlobalsInitializedEvent;
 use OpenEMR\Menu\MenuEvent;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -46,6 +49,10 @@ final readonly class Bootstrap
         $this->eventDispatcher->addListener(
             MenuEvent::MENU_UPDATE,
             (new GiffordMenu())->apply(...)
+        );
+        $this->eventDispatcher->addListener(
+            EncounterFormsListRenderEvent::EVENT_SECTION_RENDER_PRE,
+            (new EncounterReportLink(new EncounterReports(), $this->globals))->render(...)
         );
         $this->eventDispatcher->addListener(
             CommandRunnerFilterEvent::EVENT_NAME,
