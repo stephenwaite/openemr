@@ -17,6 +17,7 @@ namespace OpenEMR\Tests\Services\Modules\GiffordCharges;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\Address;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\BcbsvtPriorApproval;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\HeldLine;
@@ -155,6 +156,23 @@ class ReviewRepositoryTest extends TestCase
         );
         $this->assertNull($held[1]->report, 'a line from a file without report columns');
         $this->assertSame([true, false], [$held[0]->expectedDenial, $held[1]->expectedDenial], 'a GZ line can be released');
+    }
+
+    public function testALineHeldForBcbsvtsPriorApprovalCanBePostedAnyway(): void
+    {
+        [$approval] = $this->stageHeld([
+            [$this->row('OLD' . $this->token, 'A4' . $this->token), [BcbsvtPriorApproval::problem('CPT4', '70553')]],
+        ]);
+        $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
+        $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $approval));
+        $this->assertCount(1, $held);
+        $this->assertSame([true, false], [$held[0]->priorApproval, $held[0]->accident]);
+
+        $this->assertTrue($review->release($approval, new \DateTimeImmutable('2026-10-22 11:00:00')));
+        $this->assertSame(
+            ['held:1'],
+            QueryUtils::fetchTableColumn("SELECT CONCAT(`status`, ':', `released`) AS s FROM `gifford_charge_line` WHERE `id` = ?", 's', [$approval])
+        );
     }
 
     public function testARepeatIsReleasedWithItsModifier(): void

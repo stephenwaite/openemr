@@ -18,6 +18,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\Address;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PatientPayers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\BcbsvtPriorApproval;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\GenericPayers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
@@ -141,6 +142,7 @@ final readonly class ReviewRepository
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::REFERRER_PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::ACCIDENT_PREFIX)) !== [],
                 $this->genericPayers(self::text($row['mrn'] ?? null), self::int($row['line_number'] ?? null), $raw),
+                array_filter($problems, static fn (string $p): bool => str_starts_with($p, BcbsvtPriorApproval::PREFIX)) !== [],
             );
         }
 
@@ -225,7 +227,8 @@ final readonly class ReviewRepository
     }
 
     /**
-     * Let a line held as a corrected re-send, for Gifford's GZ modifier, by an NCCI edit, or as a repeat
+     * Let a line held as a corrected re-send, for Gifford's GZ modifier, by an NCCI edit, for want
+     * of a referring provider, an accident date or BCBSVT's authorization number, or as a repeat
      * procedure with the modifier to add (76 or 77), post on the next run. Returns false
      * when it isn't held.
      */

@@ -376,6 +376,23 @@ final class SiteWriter
     }
 
     /**
+     * Whether the encounter already has a prior authorization number on a Misc Billing
+     * Options form: the one Gifford sent with the visit's first charge, or one a person typed.
+     */
+    public function hasPriorAuthorization(int $pid, int $encounter): bool
+    {
+        $found = QueryUtils::fetchSingleValue(
+            'SELECT COUNT(*) AS n FROM `forms` AS f JOIN `form_misc_billing_options` AS m ON m.`id` = f.`form_id`'
+            . " WHERE f.`pid` = ? AND f.`encounter` = ? AND f.`formdir` = 'misc_billing_options' AND f.`deleted` = 0"
+            . " AND TRIM(COALESCE(m.`prior_auth_number`, '')) <> ''",
+            'n',
+            [$pid, $encounter]
+        );
+
+        return is_numeric($found) && (int) $found > 0;
+    }
+
+    /**
      * The procedure line, unbilled, so it shows in the Billing Manager.
      *
      * @param list<string> $diagnoses pointed to by the line, already cut to the two a charge takes
