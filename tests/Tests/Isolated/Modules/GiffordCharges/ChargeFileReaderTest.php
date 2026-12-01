@@ -176,6 +176,22 @@ final class ChargeFileReaderTest extends TestCase
         $this->assertSame('71046', $rows[0]->get('chg_cpt'));
     }
 
+    #[Test]
+    public function giffordsNameForTheUniqueIdColumnIsRead(): void
+    {
+        // Named from the file after 2026-11-25 on: internal_oid, the header's last column.
+        $path = $this->tempFile('txt', implode("\n", [
+            self::TEXT_HEADER . "\tInternal_OID",
+            self::TEXT_ROW . "\tGMC.RA1-B20261125123107001.1.00001@001",
+        ]));
+
+        $rows = (new ChargeFileReader())->read($path);
+
+        $this->assertSame('GMC.RA1-B20261125123107001.1.00001@001', $rows[0]->get(ChargeFileReader::UNIQUE_ID_COLUMN));
+        $this->assertSame('', $rows[0]->get('internal_oid'), 'it is known by our name only');
+        $this->assertSame('GMC.XRAY', $rows[0]->get('chg_location'));
+    }
+
     /**
      * @param list<string> $lines the lines after the header
      */

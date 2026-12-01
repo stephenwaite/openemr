@@ -315,4 +315,15 @@ final class ChargeRowParserTest extends TestCase
             'ins1_member_id is empty for MCDVT',
         ], $parsed->problems);
     }
+
+    public function testARowWithNegativeUnitsIsNotACharge(): void
+    {
+        // What Gifford's reversal of a posted charge is expected to look like: it is held
+        // for a person, never posted and never taken for the charge it reverses.
+        $parsed = (new ChargeRowParser())->parse(self::row(['chg_units' => '-1']));
+
+        $this->assertFalse($parsed->isImportable());
+        $this->assertNull($parsed->charge);
+        $this->assertSame(["chg_units '-1' is not a whole number of units"], $parsed->problems);
+    }
 }
