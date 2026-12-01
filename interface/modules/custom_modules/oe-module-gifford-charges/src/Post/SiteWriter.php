@@ -393,6 +393,21 @@ final class SiteWriter
     }
 
     /**
+     * Makes the encounter's referring provider its ordering provider too, when it has
+     * none: the claim then names the provider on each service line (loop 2420E, NM1*DK)
+     * as well as in the claim's referring provider loop.
+     */
+    public function orderingProviderFromReferrer(int $pid, int $encounter): void
+    {
+        QueryUtils::sqlStatementThrowException(
+            'UPDATE `form_encounter` SET `ordering_provider_id` = `referring_provider_id`'
+            . ' WHERE `pid` = ? AND `encounter` = ? AND COALESCE(`ordering_provider_id`, 0) = 0'
+            . ' AND COALESCE(`referring_provider_id`, 0) > 0',
+            [$pid, $encounter]
+        );
+    }
+
+    /**
      * The procedure line, unbilled, so it shows in the Billing Manager.
      *
      * @param list<string> $diagnoses pointed to by the line, already cut to the two a charge takes

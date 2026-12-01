@@ -8,6 +8,11 @@
  * The rule and the codes are those of the check the practice runs on its other hospital's
  * charges (pas002 in the cms repo): update both together when BCBSVT changes its list.
  *
+ * Vermont's Act 111 takes prior approval off what primary care orders, and BCBSVT tells
+ * such a claim by the ordering provider on its service lines. So a claim for a code on the
+ * list that goes without a number names the ordering provider there (loop 2420E, NM1*DK),
+ * as the practice's claims for its other hospital do (npi5r037 in the cms repo).
+ *
  * @package   OpenEMR
  * @link      https://www.open-emr.org
  * @author    Stephen Waite <stephen.waite@cmsvt.com>
@@ -26,6 +31,12 @@ final readonly class BcbsvtPriorApproval
 
     /** Gifford's mnemonics for BCBSVT's plans all start with this (BCBSVT, BCBSVTFED, BCBSVTADV...). */
     private const MNEMONIC_PREFIX = 'BCBSVT';
+
+    /**
+     * BCBSVT's Medicare Advantage plan, the one BCBSVT mnemonic Act 111 is not sent the
+     * ordering provider for (the practice's paycode 074, where the rest are 002).
+     */
+    private const MEDICARE_ADVANTAGE = 'BCBSVTADV';
 
     /** Outpatient hospital: the only place of service the list is checked for. */
     private const OUTPATIENT = '22';
@@ -78,7 +89,7 @@ final readonly class BcbsvtPriorApproval
      */
     public static function applies(string $primaryMnemonic, string $memberId, ?string $placeOfService, string $code): bool
     {
-        if ($placeOfService !== self::OUTPATIENT || !str_starts_with(strtoupper(trim($primaryMnemonic)), self::MNEMONIC_PREFIX)) {
+        if ($placeOfService !== self::OUTPATIENT || !self::isBcbsvt($primaryMnemonic)) {
             return false;
         }
         $memberId = strtoupper(trim($memberId));
@@ -88,20 +99,51 @@ final readonly class BcbsvtPriorApproval
             }
         }
 
-        return in_array(strtoupper(trim($code)), self::CODES, true);
+        return self::onList($code);
+    }
+
+    /**
+     * Whether a claim for this charge that goes without an authorization number names the
+     * ordering provider on its service lines. Whatever the place of service and the
+     * member's plan, as on the practice's claims for its other hospital.
+     *
+     * @param string $primaryMnemonic Gifford's mnemonic for the visit's primary payer, '' when it has none
+     */
+    public static function namesOrderingProvider(string $primaryMnemonic, string $code): bool
+    {
+        return self::isBcbsvt($primaryMnemonic)
+            && strtoupper(trim($primaryMnemonic)) !== self::MEDICARE_ADVANTAGE
+            && self::onList($code);
     }
 
     /**
      * The problem a line that needs a number and has none is held with.
+     *
+     * @param string $primaryMnemonic Gifford's mnemonic for the visit's primary payer
      */
-    public static function problem(string $codeType, string $code): string
+    public static function problem(string $primaryMnemonic, string $codeType, string $code): string
     {
         return sprintf(
-            '%s BCBSVT asks for prior approval of %s %s for an outpatient and the visit has no authorization number;'
-            . ' ask Gifford for it, then post it anyway and put the number on the encounter\'s Misc Billing Options, or skip it',
+            '%s BCBSVT asks for prior approval of %s %s for an outpatient and the visit has no authorization number; %s',
             self::PREFIX,
             $codeType,
-            strtoupper(trim($code))
+            strtoupper(trim($code)),
+            self::namesOrderingProvider($primaryMnemonic, $code)
+                ? 'when primary care ordered it Vermont\'s Act 111 asks for none: post it anyway and the claim names the'
+                    . ' ordering provider on the line. Otherwise ask Gifford for the number, post it anyway and put the'
+                    . ' number on the encounter\'s Misc Billing Options, or skip it'
+                : 'ask Gifford for it, then post it anyway and put the number on the encounter\'s Misc Billing Options,'
+                    . ' or skip it'
         );
+    }
+
+    private static function isBcbsvt(string $mnemonic): bool
+    {
+        return str_starts_with(strtoupper(trim($mnemonic)), self::MNEMONIC_PREFIX);
+    }
+
+    private static function onList(string $code): bool
+    {
+        return in_array(strtoupper(trim($code)), self::CODES, true);
     }
 }

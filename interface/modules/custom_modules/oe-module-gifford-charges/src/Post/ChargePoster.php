@@ -52,7 +52,8 @@ use Psr\Clock\ClockInterface;
  * - its primary payer is a BCBSVT plan, its code is on BCBSVT's prior approval list for an
  *   outpatient (BcbsvtPriorApproval) and the visit has no authorization number, from the
  *   file or on the encounter already posted: until a person releases it, to post without
- *   one and put the number on the encounter, or skips it;
+ *   one (what primary care ordered needs none, by Vermont's Act 111) or to put the number
+ *   on the encounter, or skips it;
  * - an earlier file already posted its accession as a different charge (a corrected
  *   re-send), until a person releases it;
  * - the patient already has the same code that day (posted from this file, or from another
@@ -323,7 +324,7 @@ final readonly class ChargePoster
                 && PriorAuthorization::forForm(self::encounterOf($parsed)->authorizationNumber) === ''
                 && !$authorized
             ) {
-                $problems[] = BcbsvtPriorApproval::problem($charge->codeType, $charge->code);
+                $problems[] = BcbsvtPriorApproval::problem($primaryMnemonic, $charge->codeType, $charge->code);
             }
 
             // The same procedure again for the patient that day, posted or posting now: a
@@ -430,7 +431,7 @@ final readonly class ChargePoster
         $latest = $pid === null ? null : $this->lines->latestPostedDate($patient->mrn);
         $newest = $latest === null || $dateOfService >= $latest;
 
-        QueryUtils::inTransaction(function () use ($ready, $first, $patient, $visit, $dateOfService, $companies, $pid, $existing, $placeOfService, $settings, $now, $result, $newest): void {
+        QueryUtils::inTransaction(function () use ($ready, $first, $patient, $visit, $dateOfService, $companies, $pid, $existing, $placeOfService, $settings, $now, $result, $newest, $primaryMnemonic, $authorized): void {
             if ($pid === null) {
                 $pid = $this->site->createPatient($patient);
                 $result->patientsCreated++;
@@ -466,6 +467,16 @@ final readonly class ChargePoster
                         $this->site->addMeasureCode($pid, $encounter, $code, $r['providerId'], $r['diagnoses'], $r['answers']->userId);
                     }
                     $this->measures->markPosted($r['line']->id, $pid, $encounter, $billingId, $now);
+                }
+            }
+            // Vermont's Act 111: a BCBSVT claim for a code on the prior approval list that goes
+            // without a number names the ordering provider on its lines instead.
+            if (!$authorized && PriorAuthorization::forForm($visit->authorizationNumber) === '') {
+                foreach ($ready as $r) {
+                    if (BcbsvtPriorApproval::namesOrderingProvider($primaryMnemonic, $r['charge']->code)) {
+                        $this->site->orderingProviderFromReferrer($pid, $encounter);
+                        break;
+                    }
                 }
             }
             // A visit Gifford marked self pay has no claim to send: its charges are

@@ -161,7 +161,7 @@ class ReviewRepositoryTest extends TestCase
     public function testALineHeldForBcbsvtsPriorApprovalCanBePostedAnyway(): void
     {
         [$approval] = $this->stageHeld([
-            [$this->row('OLD' . $this->token, 'A4' . $this->token), [BcbsvtPriorApproval::problem('CPT4', '70553')]],
+            [$this->row('OLD' . $this->token, 'A4' . $this->token), [BcbsvtPriorApproval::problem('BCBSVT', 'CPT4', '70553')]],
         ]);
         $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
         $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $approval));
