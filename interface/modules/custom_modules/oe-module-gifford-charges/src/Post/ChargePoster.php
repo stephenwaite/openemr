@@ -52,6 +52,10 @@ use Psr\Clock\ClockInterface;
  *   is not a 10-digit NPI): the claim would go out without the ordering provider, which
  *   Medicare requires on a diagnostic exam. Until a person releases it, to post without one
  *   and add the provider on the encounter, or skips it;
+ * - its primary payer is a BCBSVT plan, its code is on BCBSVT's prior approval list for an
+ *   outpatient (BcbsvtPriorApproval) and the visit has no authorization number, from the
+ *   file or on the encounter already posted: until a person releases it, to post without
+ *   one and put the number on the encounter, or skips it;
  * - an earlier file already posted its accession as a different charge (a corrected
  *   re-send), until a person releases it;
  * - the patient already has the same code that day (posted from this file, or from another
@@ -247,6 +251,15 @@ final readonly class ChargePoster
         $medicare = isset($companies[1]) && $this->site->isMedicare($companies[1]);
         $primaryClaimType = isset($companies[1]) ? $this->site->claimType($companies[1]) : '';
         $age = MeasureRules::ageOn($patient->dateOfBirth, $dateOfService);
+        $primaryMnemonic = '';
+        $primaryMemberId = '';
+        foreach ($first->policies as $policy) {
+            if ($policy->rank === 1) {
+                $primaryMnemonic = $policy->payerMnemonic;
+                $primaryMemberId = $policy->memberId;
+            }
+        }
+        $authorized = $pid !== null && $existing !== null && $this->site->hasPriorAuthorization($pid, $existing['encounter']);
         $ready = [];
         foreach ($group as ['line' => $line, 'parsed' => $parsed]) {
             $charge = self::chargeOf($parsed);
@@ -308,6 +321,15 @@ final readonly class ChargePoster
                     $charge->accession,
                     implode(', ', $postedAs)
                 );
+            }
+            // BCBSVT's prior approval list: the claim needs the number Gifford got for the exam.
+            if (
+                !$line->released
+                && BcbsvtPriorApproval::applies($primaryMnemonic, $primaryMemberId, $placeOfService, $charge->code)
+                && PriorAuthorization::forForm(self::encounterOf($parsed)->authorizationNumber) === ''
+                && !$authorized
+            ) {
+                $problems[] = BcbsvtPriorApproval::problem($charge->codeType, $charge->code);
             }
             if ($this->holdCodes?->holds($charge->code) === true) {
                 $problems[] = HoldCodes::problem($charge->codeType, $charge->code);

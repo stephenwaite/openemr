@@ -416,6 +416,47 @@ class ChargePosterTest extends TestCase
         $this->assertSame([], $options($long), 'a number the form cannot hold is left for a person');
     }
 
+    public function testABcbsvtOutpatientChargeOnThePriorApprovalListIsHeldForItsAuthorizationNumber(): void
+    {
+        $bcbsvt = 'BCBSVT' . $this->token;
+        (new PayerMap())->set($bcbsvt, $this->companyId, new \DateTimeImmutable(self::NOW));
+        $this->price('70553', '26', '210.00');
+        $this->price('70551', '26', '150.00');
+        // Each on its own visit and day, so no line is taken for a repeat procedure.
+        [$none, $other, $authorized, $stateEmployee, $emergency] = $this->stage([
+            $this->bcbsvtRow($bcbsvt, 'N', '08/20/2026'),
+            // The same visit's code that is not on the list posts meanwhile.
+            $this->bcbsvtRow($bcbsvt, 'N', '08/20/2026', ['chg_cpt' => $this->code, 'chg_accession' => 'O' . $this->token]),
+            $this->bcbsvtRow($bcbsvt, 'A', '08/21/2026', ['enc_auth_num' => '123456789']),
+            $this->bcbsvtRow($bcbsvt, 'S', '08/22/2026', ['ins1_member_id' => 'FVT' . $this->token]),
+            $this->bcbsvtRow($bcbsvt, 'E', '08/23/2026', ['chg_pos' => '23']),
+        ]);
+
+        $this->assertSame(4, $this->post()->posted);
+        $this->assertSame(
+            ['held', 'posted', 'posted', 'posted', 'posted'],
+            array_map(fn (int $id): string => self::text($this->line($id)['status']), [$none, $other, $authorized, $stateEmployee, $emergency])
+        );
+        $this->assertSame(
+            ['prior approval: BCBSVT asks for prior approval of CPT4 70553 for an outpatient and the visit has no authorization number;'
+                . " ask Gifford for it, then post it anyway and put the number on the encounter's Misc Billing Options, or skip it"],
+            $this->problems($none)
+        );
+        $this->assertSame(0, $this->post()->posted, 'it stays held on the next run');
+
+        // A later file adds an exam to the visit that came with a number: the encounter has it.
+        [$later] = $this->stage([$this->bcbsvtRow($bcbsvt, 'A', '08/21/2026', ['chg_cpt' => '70551', 'chg_accession' => 'L' . $this->token])]);
+        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame('posted', $this->line($later)['status']);
+        $this->assertSame($this->line($authorized)['encounter'], $this->line($later)['encounter']);
+
+        // A person posts the held one anyway, to put the number on the encounter.
+        QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$none]);
+        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame('posted', $this->line($none)['status']);
+        $this->assertSame($this->line($other)['encounter'], $this->line($none)['encounter']);
+    }
+
     public function testAVisitIsHeldWhileAPayersInsuranceCompanyHasNoAddress(): void
     {
         QueryUtils::sqlStatementThrowException('DELETE FROM `addresses` WHERE `foreign_id` = ?', [$this->companyId]);
@@ -1608,6 +1649,27 @@ class ChargePosterTest extends TestCase
             'ins1_sub_gender' => 'F',
             'ins1_relate' => '18',
         ], $overrides);
+    }
+
+    /**
+     * A brain MRI for a BCBSVT outpatient, on the visit and day given.
+     *
+     * @param array<string, string> $overrides
+     * @return array<string, string>
+     */
+    private function bcbsvtRow(string $mnemonic, string $visit, string $day, array $overrides = []): array
+    {
+        return $this->row(array_merge([
+            'encounter_num' => 'G' . $visit . '-' . $this->token,
+            'enc_admit_date' => $day,
+            'chg_dos' => $day,
+            'chg_accession' => $visit . $this->token,
+            'chg_cpt' => '70553',
+            'chg_pos' => '22',
+            'ins1_mnemonic' => $mnemonic,
+            'ins1_payer_name' => 'BCBS VERMONT',
+            'ins1_member_id' => 'ZIE' . $this->token,
+        ], $overrides));
     }
 
     private function price(string $code, string $modifier, string $fee): void

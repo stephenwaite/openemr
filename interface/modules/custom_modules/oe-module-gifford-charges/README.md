@@ -81,6 +81,19 @@ in one transaction:
   the 837P carries `REF*G1`. On an accident claim it goes on the same form as the cause.
   A number longer than the form's 20 characters is left off for a person to deal with.
   An encounter that already exists is left as it is.
+- **BCBSVT prior approval:** a charge whose code is on BCBSVT's prior approval list for
+  outpatient imaging (CT, CTA, MRI, MRA, PET, SPECT, cardiac blood pool and gamma imaging;
+  the list is in `src/Post/BcbsvtPriorApproval.php`, the same as the practice's check of its
+  other hospital's charges, `pas002` in the cms repo) is held when the visit's primary
+  payer is one of Gifford's BCBSVT mnemonics (they all start `BCBSVT`), the place of
+  service is 22 (outpatient hospital) and the visit has no authorization number: none in
+  `enc_auth_num` (or one too long for the form) and none on the Misc Billing Options of the
+  encounter already posted. A member id that starts `FVT` (State of Vermont Total Choice
+  Plan, no prior approval) is not checked, nor is a visit where BCBSVT is secondary. On
+  Fees > Gifford Charges it reads "prior approval:"; ask Gifford for the number, then
+  **Post it** posts the charge without one and a person adds the number on the encounter's
+  Misc Billing Options (add the form when the encounter has none) before the claim goes.
+  The visit's other lines post meanwhile.
 - **Billing:** the visit's first two diagnoses (`enc_dx_codes`) the encounter does not have yet, then the
   charge, unbilled, so it is in the Billing Manager. A code priced on the site with
   modifier 26 (standard price level) is billed as code-26, Gifford's modifiers after it
@@ -100,7 +113,9 @@ encounter, or skips it), Gifford sent `GZ` (expected denial, no ABN; held until 
 as a different charge (a corrected re-send, held until a person releases or skips it), or
 the patient already has the same code that day (posted from the same file, or from another
 file on another accession, or posting in the same run) and the line has no `76`/`77` (a
-possible repeat procedure, held until a person posts it with 76 or 77 or skips it), or the
+possible repeat procedure, held until a person posts it with 76 or 77 or skips it), a BCBSVT
+outpatient charge on the prior approval list has no authorization number (see BCBSVT prior
+approval above), or the
 line is an add-on code whose primary procedure isn't billed for the patient that day
 (`77063` needs `77067`; `G0279` needs `77065` or `77066`; the obstetric ultrasound add-ons
 need their first-gestation code; held until the parent posts, from this file or a later
@@ -232,8 +247,9 @@ For users with Accounting > Billing (write):
   corrected re-send so it posts on the next run (fix or void the earlier charge in the
   encounter's fee sheet as needed); **Post with 76** / **Post with 77** releases a possible
   repeat procedure, which then posts with that modifier after the others (`26:76`);
-  **Post it** also releases a line an NCCI edit holds, and an accident claim held for its
-  accident date or state (add it on the encounter's Misc Billing Options afterwards);
+  **Post it** also releases a line an NCCI edit holds, an accident claim held for its
+  accident date or state, and a BCBSVT charge held for its prior approval (add the date,
+  state or authorization number on the encounter's Misc Billing Options afterwards);
   **Post with GZ** releases a line Gifford sent with `GZ` (it expected a denial as not
   medically necessary, with no ABN), which then posts with the `GZ` kept (`26:GZ`).
 - **Change a charge code:** for a charge not yet posted whose report is for another exam
