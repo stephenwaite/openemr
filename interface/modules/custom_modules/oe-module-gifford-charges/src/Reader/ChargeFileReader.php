@@ -18,7 +18,8 @@
  * Gifford's id for the charge (UNIQUE_ID_COLUMN) came first, in the 2026-11-25 file, as one
  * more field after the header's last column on every row, the header line naming only the
  * columns before it. A file with a header whose rows all carry exactly one field more than
- * the header names, at least one of them filled, is read with that field as the id.
+ * the header names, at least one of them filled, is read with that field as the id. Gifford
+ * names the column internal_oid from the next file on.
  *
  * @package   OpenEMR
  * @link      https://www.open-emr.org
@@ -87,13 +88,21 @@ final class ChargeFileReader
     public const REPORT_COLUMNS = ['report_signed', 'report_status', 'report_text'];
 
     /**
+     * Gifford's own id for the charge, which its header calls internal_oid: keys of its
+     * tables that name the billing transaction and its order, there to quote back to
+     * Gifford about a line. Every row has its own: a reversal and the charge that replaces
+     * the one reversed each come with a new id, not the original's.
+     */
+    public const UNIQUE_ID_COLUMN = 'chg_unique_id';
+
+    /**
      * Header names Gifford uses for a column we know by another name (file name => ours).
      * The 2026-11-18 file's header calls the signed date/time report_signed_on.
      */
-    private const HEADER_ALIASES = ['report_signed_on' => 'report_signed'];
-
-    /** Gifford's own id for the charge: one per row of a file, the same row sent again keeps it. */
-    public const UNIQUE_ID_COLUMN = 'chg_unique_id';
+    private const HEADER_ALIASES = [
+        'report_signed_on' => 'report_signed',
+        'internal_oid' => self::UNIQUE_ID_COLUMN,
+    ];
 
     /**
      * @return list<RawRow>
