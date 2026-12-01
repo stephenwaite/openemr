@@ -439,8 +439,16 @@ class ChargePosterTest extends TestCase
         );
         $this->assertSame(
             ['prior approval: BCBSVT asks for prior approval of CPT4 70553 for an outpatient and the visit has no authorization number;'
-                . " ask Gifford for it, then post it anyway and put the number on the encounter's Misc Billing Options, or skip it"],
+                . " when primary care ordered it Vermont's Act 111 asks for none: post it anyway and the claim names the ordering"
+                . ' provider on the line. Otherwise ask Gifford for the number, post it anyway and put the number on the'
+                . " encounter's Misc Billing Options, or skip it"],
             $this->problems($none)
+        );
+        // Without a number the claim names the ordering provider on its lines (Act 111),
+        // whatever the member's plan or the place of service; with one it does not.
+        $this->assertSame(
+            [false, false, true, true],
+            array_map($this->ordererIsReferrer(...), [$other, $authorized, $stateEmployee, $emergency])
         );
         $this->assertSame(0, $this->post()->posted, 'it stays held on the next run');
 
@@ -449,12 +457,31 @@ class ChargePosterTest extends TestCase
         $this->assertSame(1, $this->post()->posted);
         $this->assertSame('posted', $this->line($later)['status']);
         $this->assertSame($this->line($authorized)['encounter'], $this->line($later)['encounter']);
+        $this->assertFalse($this->ordererIsReferrer($later));
 
         // A person posts the held one anyway, to put the number on the encounter.
         QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$none]);
         $this->assertSame(1, $this->post()->posted);
         $this->assertSame('posted', $this->line($none)['status']);
         $this->assertSame($this->line($other)['encounter'], $this->line($none)['encounter']);
+        $this->assertTrue($this->ordererIsReferrer($none), 'the encounter posted earlier gets its ordering provider now');
+    }
+
+    /**
+     * Whether the posted line's encounter has its referring provider as ordering provider too.
+     */
+    private function ordererIsReferrer(int $lineId): bool
+    {
+        $line = $this->line($lineId);
+        $row = QueryUtils::querySingleRow(
+            'SELECT `referring_provider_id`, `ordering_provider_id` FROM `form_encounter` WHERE `pid` = ? AND `encounter` = ?',
+            [$line['pid'], $line['encounter']]
+        );
+        $this->assertIsArray($row);
+        $referrer = self::text($row['referring_provider_id']);
+        $this->assertNotContains($referrer, ['', '0'], 'the file names a referring provider');
+
+        return self::text($row['ordering_provider_id']) === $referrer;
     }
 
     public function testAVisitIsHeldWhileAPayersInsuranceCompanyHasNoAddress(): void

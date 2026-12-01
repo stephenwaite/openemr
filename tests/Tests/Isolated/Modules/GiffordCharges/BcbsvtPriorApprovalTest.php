@@ -68,13 +68,46 @@ final class BcbsvtPriorApprovalTest extends TestCase
 
     public function testTheProblemNamesTheCodeAndWhatToDo(): void
     {
-        $problem = BcbsvtPriorApproval::problem('CPT4', '70553');
+        $problem = BcbsvtPriorApproval::problem('BCBSVTVHP', 'CPT4', '70553');
 
         $this->assertSame(
             'prior approval: BCBSVT asks for prior approval of CPT4 70553 for an outpatient and the visit has no authorization number;'
-            . " ask Gifford for it, then post it anyway and put the number on the encounter's Misc Billing Options, or skip it",
+            . " when primary care ordered it Vermont's Act 111 asks for none: post it anyway and the claim names the ordering"
+            . ' provider on the line. Otherwise ask Gifford for the number, post it anyway and put the number on the'
+            . " encounter's Misc Billing Options, or skip it",
             $problem
         );
         $this->assertStringStartsWith(BcbsvtPriorApproval::PREFIX, $problem);
+        // The Medicare Advantage plan's claim does not name the ordering provider.
+        $this->assertSame(
+            'prior approval: BCBSVT asks for prior approval of CPT4 70553 for an outpatient and the visit has no authorization number;'
+            . " ask Gifford for it, then post it anyway and put the number on the encounter's Misc Billing Options, or skip it",
+            BcbsvtPriorApproval::problem('BCBSVTADV', 'CPT4', '70553')
+        );
+    }
+
+    #[DataProvider('orderingProviderProvider')]
+    public function testAClaimWithoutANumberNamesTheOrderingProvider(bool $expected, string $mnemonic, string $code): void
+    {
+        $this->assertSame($expected, BcbsvtPriorApproval::namesOrderingProvider($mnemonic, $code));
+    }
+
+    /**
+     * @return array<string, array{bool, string, string}>
+     *
+     * @codeCoverageIgnore Data providers run before coverage instrumentation starts.
+     */
+    public static function orderingProviderProvider(): array
+    {
+        return [
+            'BCBSVT, MRI' => [true, 'BCBSVT', '70553'],
+            'a BCBSVT plan, lower case' => [true, ' bcbsvtvhp ', '70553'],
+            'the federal plan' => [true, 'BCBSVTFED', 'S8080'],
+            'Medicare Advantage is not sent it' => [false, 'BCBSVTADV', '70553'],
+            'a code off the list' => [false, 'BCBSVT', '71046'],
+            'another payer' => [false, 'MVP', '70553'],
+            'another state\'s Blue plan' => [false, 'GENBCBS', '70553'],
+            'no primary payer' => [false, '', '70553'],
+        ];
     }
 }

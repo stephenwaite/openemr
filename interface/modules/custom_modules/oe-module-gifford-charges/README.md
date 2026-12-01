@@ -90,10 +90,20 @@ in one transaction:
   `enc_auth_num` (or one too long for the form) and none on the Misc Billing Options of the
   encounter already posted. A member id that starts `FVT` (State of Vermont Total Choice
   Plan, no prior approval) is not checked, nor is a visit where BCBSVT is secondary. On
-  Fees > Gifford Charges it reads "prior approval:"; ask Gifford for the number, then
-  **Post it** posts the charge without one and a person adds the number on the encounter's
-  Misc Billing Options (add the form when the encounter has none) before the claim goes.
-  The visit's other lines post meanwhile.
+  Fees > Gifford Charges it reads "prior approval:". Vermont's Act 111 takes prior approval
+  off what primary care orders, so when the referring provider is primary care **Post it**
+  is all it takes. Otherwise ask Gifford for the number; **Post it** posts the charge
+  without one and a person adds the number on the encounter's Misc Billing Options (add the
+  form when the encounter has none) before the claim goes. The visit's other lines post
+  meanwhile.
+- **Ordering provider (Act 111):** BCBSVT tells a claim Act 111 covers by the ordering
+  provider on its service lines. So when a charge on the prior approval list posts for a
+  visit with no authorization number and a BCBSVT primary payer other than `BCBSVTADV`
+  (Medicare Advantage), the encounter's referring provider becomes its Ordering Provider
+  too, unless it has one, and the 837P names it on each line (loop 2420E, `NM1*DK`). This
+  is whatever the place of service or the member's plan, as on the practice's claims for
+  its other hospital (`npi5r037` in the cms repo). The file has no way to tell primary
+  care from a specialist, so the claim names the provider either way.
 - **Billing:** the visit's first two diagnoses (`enc_dx_codes`) the encounter does not have yet, then the
   charge, unbilled, so it is in the Billing Manager. A code priced on the site with
   modifier 26 (standard price level) is billed as code-26, Gifford's modifiers after it
