@@ -24,7 +24,8 @@ use OpenEMR\Common\Database\QueryUtils;
  * One row per accession in gifford_dx. A suggestion that passes DxRule is saved as agreed
  * and its lines post with it; any other is pending until a coder confirms the codes on
  * Fees > Gifford Diagnoses. A coder can also confirm an accession that has no suggestion.
- * A screening mammogram is settled from the exam alone (settleByExam()).
+ * A screening mammogram, and the call back of one read as BI-RADS 0, is settled from the
+ * exam alone (settleByExam()).
  * While an accession has neither, ChargePoster holds its lines with PROBLEM.
  */
 final readonly class DxRepository
@@ -140,7 +141,7 @@ final readonly class DxRepository
             json_encode($decision->reasons, JSON_THROW_ON_ERROR),
             $decision->posts() ? self::STATUS_AGREED : self::STATUS_PENDING,
             implode(',', array_slice($decision->codes, 0, self::MAX_CODES)),
-            $decision->source === DxSource::Exam ? DxRule::EXAM_SOURCE : $source,
+            $decision->source === DxSource::Exam ? $decision->exam : $source,
         ];
         if (is_string($status)) {
             QueryUtils::sqlStatementThrowException(
@@ -160,36 +161,49 @@ final readonly class DxRepository
 
     /**
      * Settle the accessions the exam itself codes (DxRule::byExam(): a screening
-     * mammogram), so they neither wait for a report read nor for a coder. Looks at
-     * accessions with lines not yet posted that have no diagnoses yet or a suggestion
-     * waiting for a coder; one a coder confirmed is left alone.
+     * mammogram, a screening call back), so they neither wait for a report read nor for a
+     * coder. Looks at accessions with lines not yet posted that have no diagnoses yet or
+     * a suggestion waiting for a coder; for a call back also one whose suggestion was
+     * agreed, since the exam's code goes first whatever the report gave. One a coder
+     * confirmed is left alone. The suggestion read from the report is kept beside the
+     * codes.
      *
      * @return int how many it settled
      */
     public function settleByExam(\DateTimeImmutable $now): int
     {
-        $cpts = DxRule::SCREENING_MAMMOGRAM_CPTS;
-        $accessions = QueryUtils::fetchTableColumn(
-            'SELECT l.`accession` FROM `gifford_charge_line` AS l'
+        $screening = DxRule::SCREENING_MAMMOGRAM_CPTS;
+        $callBack = [...DxRule::CALL_BACK_CPTS, ...DxRule::CALL_BACK_ADD_ON_CPTS];
+        $marks = static fn (array $codes): string => implode(', ', array_fill(0, count($codes), '?'));
+        $rows = QueryUtils::fetchRecords(
+            'SELECT l.`accession`, MAX(d.`suggested_json`) AS `suggested_json` FROM `gifford_charge_line` AS l'
             . ' LEFT JOIN `gifford_dx` AS d ON d.`accession` = l.`accession`'
-            . " WHERE l.`accession` <> '' AND l.`status` IN (?, ?) AND (d.`status` IS NULL OR d.`status` = ?)"
+            . " WHERE l.`accession` <> '' AND l.`status` IN (?, ?)"
             . ' GROUP BY l.`accession`'
-            . ' HAVING SUM(CASE WHEN UPPER(l.`code`) IN (' . implode(', ', array_fill(0, count($cpts), '?')) . ') THEN 0 ELSE 1 END) = 0',
-            'accession',
-            [LineStatus::Staged->value, LineStatus::Held->value, self::STATUS_PENDING, ...$cpts]
+            . ' HAVING (SUM(CASE WHEN UPPER(l.`code`) IN (' . $marks($screening) . ') THEN 0 ELSE 1 END) = 0'
+            . ' AND (MAX(d.`status`) IS NULL OR MAX(d.`status`) = ?))'
+            . ' OR (SUM(CASE WHEN UPPER(l.`code`) IN (' . $marks($callBack) . ') THEN 0 ELSE 1 END) = 0'
+            . ' AND (MAX(d.`status`) IS NULL OR MAX(d.`status`) = ? OR (MAX(d.`status`) = ? AND MAX(d.`source`) <> ?)))',
+            [
+                LineStatus::Staged->value, LineStatus::Held->value,
+                ...$screening, self::STATUS_PENDING,
+                ...$callBack, self::STATUS_PENDING, self::STATUS_AGREED, DxRule::CALL_BACK_SOURCE,
+            ]
         );
         $settled = 0;
-        foreach ($accessions as $accession) {
-            $staged = is_string($accession) ? $this->staged($accession) : null;
-            if (!is_string($accession) || $staged === null) {
+        foreach ($rows as $row) {
+            $accession = self::text($row['accession'] ?? null);
+            $staged = $this->staged($accession);
+            if ($staged === null) {
                 continue;
             }
             $decision = DxRule::byExam(
                 $staged['cpts'],
                 $staged['gifford'],
-                $this->invalidCodes(array_values(array_unique([DxRule::SCREENING_MAMMOGRAM, ...$staged['gifford']])))
+                $this->invalidCodes(array_values(array_unique([DxRule::SCREENING_MAMMOGRAM, DxRule::CALL_BACK, ...$staged['gifford']]))),
+                $this->followsIncompleteScreening($accession, $staged['cpts'])
             );
-            if ($decision !== null && $this->saveSuggestion($accession, [], $decision, DxRule::EXAM_SOURCE, $now)) {
+            if ($decision !== null && $this->saveSuggestion($accession, self::suggestion($row['suggested_json'] ?? null), $decision, $decision->exam, $now)) {
                 $settled++;
             }
         }
@@ -198,10 +212,61 @@ final readonly class DxRepository
     }
 
     /**
+     * Whether the accession is a screening call back: a diagnostic mammogram or breast
+     * ultrasound (DxRule::isCallBackExam()) whose patient's last screening mammogram, in
+     * the DxRule::CALL_BACK_DAYS up to and including its date of service, was read as
+     * BI-RADS 0. The category comes from the screening's report as Gifford sent it; a
+     * screening done elsewhere, or sent before the reports came with the charges, is not
+     * seen.
+     *
+     * @param list<string> $cpts the accession's procedure codes
+     */
+    public function followsIncompleteScreening(string $accession, array $cpts): bool
+    {
+        if (!DxRule::isCallBackExam($cpts)) {
+            return false;
+        }
+        $exam = QueryUtils::fetchRecords(
+            "SELECT `mrn`, `date_of_service` FROM `gifford_charge_line` WHERE `accession` = ? AND `mrn` <> '' AND `date_of_service` IS NOT NULL"
+            . ' ORDER BY `id` LIMIT 1',
+            [$accession]
+        )[0] ?? null;
+        if ($exam === null) {
+            return false;
+        }
+        $day = \DateTimeImmutable::createFromFormat('!Y-m-d', self::text($exam['date_of_service'] ?? null));
+        if ($day === false) {
+            return false;
+        }
+        $screenings = QueryUtils::fetchRecords(
+            'SELECT `accession`, `raw_json` FROM `gifford_charge_line`'
+            . ' WHERE `mrn` = ? AND UPPER(`code`) = ? AND `accession` <> ? AND `date_of_service` BETWEEN ? AND ?'
+            . ' ORDER BY `date_of_service` DESC, `id` DESC',
+            [
+                self::text($exam['mrn'] ?? null),
+                DxRule::SCREENING_MAMMOGRAM_CPTS[0],
+                $accession,
+                $day->modify('-' . DxRule::CALL_BACK_DAYS . ' days')->format('Y-m-d'),
+                $day->format('Y-m-d'),
+            ]
+        );
+        // The nearest screening decides; a file sent again repeats its lines.
+        $nearest = self::text($screenings[0]['accession'] ?? null);
+        foreach ($screenings as $screening) {
+            $report = ReportView::fromRaw(self::raw($screening['raw_json'] ?? null));
+            if (self::text($screening['accession'] ?? null) === $nearest && $report !== null) {
+                return BiRads::category($report->text) === BiRads::INCOMPLETE;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * What the patient's other accessions of the same day post with, for the coder to
      * reuse with one click (the practice's coding screen repeats the last diagnosis with
-     * a key). Exam-coded accessions are left out: a screening code is never another
-     * exam's diagnosis.
+     * a key). Exam-coded accessions are left out: a screening or call back code is never
+     * another exam's diagnosis.
      *
      * @param list<array{mrn: string, dateOfService: string}> $days
      * @return array<string, array<string, array{charges: list<string>, codes: string}>> by mrn and day (dayKey()), then accession
@@ -211,14 +276,14 @@ final readonly class DxRepository
         if ($days === []) {
             return [];
         }
-        $binds = [self::STATUS_AGREED, self::STATUS_CONFIRMED, DxRule::EXAM_SOURCE];
+        $binds = [self::STATUS_AGREED, self::STATUS_CONFIRMED, DxRule::EXAM_SOURCE, DxRule::CALL_BACK_SOURCE];
         foreach ($days as $day) {
             array_push($binds, $day['mrn'], $day['dateOfService']);
         }
         $rows = QueryUtils::fetchRecords(
             'SELECT l.`mrn`, l.`date_of_service`, l.`accession`, l.`code`, d.`codes`'
             . ' FROM `gifford_charge_line` AS l JOIN `gifford_dx` AS d ON d.`accession` = l.`accession`'
-            . " WHERE d.`status` IN (?, ?) AND d.`source` <> ? AND d.`codes` <> '' AND ("
+            . " WHERE d.`status` IN (?, ?) AND d.`source` NOT IN (?, ?) AND d.`codes` <> '' AND ("
             . implode(' OR ', array_fill(0, count($days), '(l.`mrn` = ? AND l.`date_of_service` = ?)')) . ') ORDER BY l.`id`',
             $binds
         );
@@ -456,14 +521,18 @@ final readonly class DxRepository
     /**
      * How the coders' confirmed codes compare with the suggestions, for grading them.
      *
-     * `agreed` posts with the suggestion, `gifford` with Gifford's codes and `exam` with the
-     * exam's own (a screening mammogram), none seen by a coder.
+     * `agreed` posts with the suggestion, `gifford` with Gifford's codes, `exam` with the
+     * exam's own (a screening mammogram) and `call_back` with the call back's, none seen by
+     * a coder.
      *
-     * @return array{agreed: int, gifford: int, exam: int, confirmed: int, as_suggested: int, first_kept: int, first_changed: int, no_suggestion: int}
+     * @return array{agreed: int, gifford: int, exam: int, call_back: int, confirmed: int, as_suggested: int, first_kept: int, first_changed: int, no_suggestion: int}
      */
     public function tally(): array
     {
-        $tally = ['agreed' => 0, 'gifford' => 0, 'exam' => 0, 'confirmed' => 0, 'as_suggested' => 0, 'first_kept' => 0, 'first_changed' => 0, 'no_suggestion' => 0];
+        $tally = [
+            'agreed' => 0, 'gifford' => 0, 'exam' => 0, 'call_back' => 0, 'confirmed' => 0, 'as_suggested' => 0, 'first_kept' => 0,
+            'first_changed' => 0, 'no_suggestion' => 0,
+        ];
         $rows = QueryUtils::fetchRecords(
             'SELECT `status`, `codes`, `suggested_json`, `source` FROM `gifford_dx` WHERE `status` IN (?, ?)',
             [self::STATUS_AGREED, self::STATUS_CONFIRMED]
@@ -474,6 +543,7 @@ final readonly class DxRepository
             if (($row['status'] ?? null) === self::STATUS_AGREED) {
                 $tally[match (true) {
                     ($row['source'] ?? null) === DxRule::EXAM_SOURCE => 'exam',
+                    ($row['source'] ?? null) === DxRule::CALL_BACK_SOURCE => 'call_back',
                     $suggested === $codes => 'agreed',
                     default => 'gifford',
                 }]++;

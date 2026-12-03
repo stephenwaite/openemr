@@ -104,6 +104,59 @@ final class DxRuleTest extends TestCase
         $this->assertNull(DxRule::byExam([], ['Z12.31'], []));
         $this->assertNull(DxRule::byExam(['77066'], ['Z12.31'], []));
         $this->assertSame(['Z12.31'], DxRule::byExam(['77063', '77067'], ['Z12.31'], [])?->codes);
+        $this->assertSame(DxRule::EXAM_SOURCE, DxRule::byExam(['77067'], [], [])?->exam);
+        // A screening is one whatever its last screening was read as.
+        $this->assertSame(['Z12.31', 'R92.8'], DxRule::byExam(['77067'], ['R92.8'], [], true)?->codes);
+    }
+
+    /**
+     * @return array<string, array{list<string>, list<string>, list<string>, bool, ?list<string>}>
+     *
+     * @codeCoverageIgnore Data providers run before coverage instrumentation starts.
+     */
+    public static function callBackProvider(): array
+    {
+        return [
+            'diagnostic mammogram after a BI-RADS 0 screening' => [['77065'], ['R92.1'], [], true, ['R92.8', 'R92.1']],
+            'with tomosynthesis on the accession' => [['77066', 'G0279'], ['N63.10', 'Z80.3'], [], true, ['R92.8', 'N63.10']],
+            'breast ultrasound' => [['76642'], [], [], true, ['R92.8']],
+            'Gifford sent R92.8 itself' => [['76641'], ['R92.8'], [], true, ['R92.8']],
+            'the screening code never follows' => [['77065'], ['Z12.31', 'N64.4'], [], true, ['R92.8', 'N64.4']],
+            'only the screening code from Gifford' => [['77065'], ['Z12.31'], [], true, ['R92.8']],
+            'an invalid code from Gifford is passed over' => [['77065'], ['Q99.9Z', 'N63.20'], ['Q99.9Z'], true, ['R92.8', 'N63.20']],
+            'the screening was not read as incomplete' => [['77065'], ['R92.1'], [], false, null],
+            'another exam on the accession' => [['77065', '71046'], ['R92.1'], [], true, null],
+            'the add-on alone' => [['G0279'], ['R92.1'], [], true, null],
+            'another exam altogether' => [['71046'], ['R05.9'], [], true, null],
+            'R92.8 not in the site\'s code set' => [['77065'], ['R92.1'], ['R92.8'], true, null],
+        ];
+    }
+
+    /**
+     * @param list<string> $cpts
+     * @param list<string> $gifford
+     * @param list<string> $invalid
+     * @param ?list<string> $codes null when the exam does not say
+     */
+    #[DataProvider('callBackProvider')]
+    public function testAScreeningCallBackIsCodedByExam(array $cpts, array $gifford, array $invalid, bool $followsIncompleteScreening, ?array $codes): void
+    {
+        $decision = DxRule::byExam($cpts, $gifford, $invalid, $followsIncompleteScreening);
+
+        $this->assertSame($codes, $decision?->codes);
+        $this->assertSame($codes === null ? null : DxRule::CALL_BACK_SOURCE, $decision?->exam);
+        $this->assertSame($codes === null ? null : DxSource::Exam, $decision?->source);
+    }
+
+    public function testACallBackPostsByExamWhateverTheSuggestion(): void
+    {
+        $suggested = [['code' => 'R92.1', 'confidence' => 'high']];
+
+        $callBack = DxRule::decide($suggested, ['N63.10'], [], ['77065'], DxRule::OTHER, 'GMC.MAMMO', self::lists(), true);
+        $diagnostic = DxRule::decide($suggested, ['N63.10'], [], ['77065'], DxRule::OTHER, 'GMC.MAMMO', self::lists());
+
+        $this->assertSame([DxSource::Exam, ['R92.8', 'N63.10']], [$callBack->source, $callBack->codes]);
+        $this->assertSame([DxSource::Suggestion, ['R92.1'], ''], [$diagnostic->source, $diagnostic->codes, $diagnostic->exam]);
     }
 
     public function testPayerClass(): void
