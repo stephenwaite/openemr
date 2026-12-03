@@ -20,7 +20,7 @@ enum DxSource
     case Suggestion;
     /** The codes Gifford sent for the visit post. */
     case Gifford;
-    /** The exam itself says the diagnosis (a screening mammogram). */
+    /** The exam itself says the diagnosis (a screening mammogram, a screening call back). */
     case Exam;
     /** Neither posts: a coder confirms. */
     case Coder;

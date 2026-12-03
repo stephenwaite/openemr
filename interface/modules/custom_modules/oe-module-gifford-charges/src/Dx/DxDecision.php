@@ -19,8 +19,10 @@ final readonly class DxDecision
     /**
      * @param list<string> $codes the codes that post, in claim order; [] when a coder confirms
      * @param list<string> $reasons why a coder confirms; [] when the codes post
+     * @param string $exam which exam rule gave the codes (a DxRule source constant) when the
+     *        source is DxSource::Exam; '' otherwise
      */
-    private function __construct(public DxSource $source, public array $codes, public array $reasons)
+    private function __construct(public DxSource $source, public array $codes, public array $reasons, public string $exam = '')
     {
     }
 
@@ -42,10 +44,11 @@ final readonly class DxDecision
 
     /**
      * @param non-empty-list<string> $codes
+     * @param string $exam DxRule::EXAM_SOURCE or DxRule::CALL_BACK_SOURCE
      */
-    public static function exam(array $codes): self
+    public static function exam(array $codes, string $exam): self
     {
-        return new self(DxSource::Exam, $codes, []);
+        return new self(DxSource::Exam, $codes, [], $exam);
     }
 
     /**

@@ -204,11 +204,22 @@ the visit.
   is coded from the exam, with no report read and no coder: Z12.31, then the first other
   valid code Gifford sent (a family history, say). The practice's own coding screen has
   always auto-coded these. `gifford:dx-import` leaves them that way.
+- A screening call back is coded from the exam too: a diagnostic mammogram (77065, 77066,
+  with or without G0279, 77061 or 77062) or a breast ultrasound (76641, 76642) on a
+  patient whose last screening mammogram in the 90 days before, the same day included,
+  was read as BI-RADS 0. The category is read from the screening's report as Gifford sent
+  it (`Dx\BiRads`). It posts with R92.8, then the first other valid code Gifford sent
+  that is not Z12.31; the procedure code and the side stay as Gifford sent them. Vermont's
+  payers cover the call back as part of the screening, at no cost to the patient, only
+  with an abnormal-mammogram diagnosis first (Blue Cross VT provider handbook, section
+  6.7D; 8 V.S.A. § 4100a). A call back whose suggestion had already been agreed is
+  changed to this at the next run while its lines are not posted; one a coder confirmed
+  is left alone. Not seen: a screening done somewhere else.
 - Every other accession waits on Fees > Gifford Diagnoses, where the coder sees the report,
   Gifford's indication and codes, the suggestion and why it waits, and saves up to two
   codes in claim order. An accession with no suggestion loaded can be coded there too.
   A **Same as** button fills in what another accession of the patient's that day posts
-  with (not a screening mammogram's).
+  with (not a screening mammogram's or a call back's).
   Accessions nothing else holds are listed first. The page counts how often the coders kept
   the suggestion, kept its first code, or changed it.
 

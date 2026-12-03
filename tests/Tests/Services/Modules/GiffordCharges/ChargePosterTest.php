@@ -1414,6 +1414,95 @@ class ChargePosterTest extends TestCase
         $this->assertSame([$knee, $family], $dx->codesFor('B' . $this->token));
     }
 
+    public function testAScreeningCallBackIsCodedFromTheExamWhenTheScreeningWasIncomplete(): void
+    {
+        [$lump, $pain] = $this->diagnosisCodes(2);
+        $this->validCode(DxRule::SCREENING_MAMMOGRAM);
+        $this->validCode(DxRule::CALL_BACK);
+        foreach (['77067', '77065', '76642'] as $code) {
+            $this->price($code, '26', '60.00');
+        }
+        $dx = new DxRepository();
+        $now = new \DateTimeImmutable(self::NOW);
+        $accession = fn (string $letter): string => $letter . $this->token;
+        $read = static fn (string $text): array => ['report_text' => $text, 'report_status' => 'Signed', 'report_signed' => '08/21/2026 09:15'];
+        $benign = $read('IMPRESSION: BI-RADS 2 benign.');
+        // A later exam of the patient's, on its own visit and accession.
+        $later = fn (string $letter, string $day): array => [
+            'chg_dos' => $day, 'enc_admit_date' => $day, 'encounter_num' => "GH-$letter" . $this->token, 'chg_accession' => $accession($letter),
+        ];
+        $other = ['pat_mrn' => $this->mrn . 'N'];
+        [$screen, $mammogram, $ultrasound, $kept, $sameDay, $negative, $late] = $this->stage([
+            // Read as incomplete: the left diagnostic mammogram twelve days on is its call
+            // back, and so are the ultrasounds after that.
+            $this->row(['chg_cpt' => '77067', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM]
+                + $read('Breast density: BI-RADS density category B.\\nIMPRESSION: BI-RADS Category 0: additional imaging needed.')),
+            $this->row(['chg_cpt' => '77065', 'chg_mod1' => 'LT', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM . ",$lump"] + $later('B', '09/01/2026') + $benign),
+            $this->row(['chg_cpt' => '76642', 'chg_mod1' => 'LT', 'enc_dx_codes' => ''] + $later('C', '09/02/2026') + $benign),
+            // A call back a coder has already coded keeps the coder's codes.
+            $this->row(['chg_cpt' => '76642', 'chg_mod1' => 'RT', 'enc_dx_codes' => $pain] + $later('D', '09/03/2026') + $benign),
+            // Another exam on the day of the mammogram waits for a coder.
+            $this->row(['chg_accession' => $accession('G')] + $later('B', '09/01/2026')),
+            // Another patient's screening was negative: her diagnostic mammogram is no call back.
+            $this->row(['chg_cpt' => '77067', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM, 'encounter_num' => 'GH-E' . $this->token, 'chg_accession' => $accession('E')]
+                + $other + $read('IMPRESSION: Negative. BI-RADS Category 1.')),
+            $this->row(['chg_cpt' => '77065', 'chg_mod1' => 'RT', 'enc_dx_codes' => $lump] + $other + $later('F', '09/01/2026') + $benign),
+        ]);
+        $before = $dx->tally();
+        // The report read the mammogram's own finding and nothing held it back: agreed.
+        $suggested = [['code' => $lump, 'confidence' => 'high', 'rationale' => 'a lump']];
+        $this->assertTrue($dx->saveSuggestion($accession('B'), $suggested, DxDecision::suggestion([$lump]), 'run-1', $now));
+        $this->assertSame([], $dx->confirm($accession('D'), $pain, 7, $now));
+
+        $this->assertTrue($dx->followsIncompleteScreening($accession('B'), ['77065']));
+        $this->assertTrue($dx->followsIncompleteScreening($accession('C'), ['76642']));
+        $this->assertFalse($dx->followsIncompleteScreening($accession('F'), ['77065']));
+        // Not the screening itself, not another kind of exam, not an accession no file has.
+        $this->assertFalse($dx->followsIncompleteScreening($accession('A'), ['77067']));
+        $this->assertFalse($dx->followsIncompleteScreening($accession('B'), ['77065', $this->code]));
+        $this->assertFalse($dx->followsIncompleteScreening($accession('Z'), ['77065']));
+
+        $dx->settleByExam($now);
+
+        $this->assertSame([DxRule::SCREENING_MAMMOGRAM], $dx->codesFor($accession('A')));
+        // R92.8 first, then Gifford's first other code; the screening code never follows.
+        $this->assertSame([DxRule::CALL_BACK, $lump], $dx->codesFor($accession('B')));
+        $this->assertSame([DxRule::CALL_BACK], $dx->codesFor($accession('C')));
+        $this->assertSame([$pain], $dx->codesFor($accession('D')));
+        $this->assertNull($dx->codesFor($accession('F')));
+        $after = $dx->tally();
+        $this->assertSame(
+            [2, 0, 2, 1],
+            [
+                $after['call_back'] - $before['call_back'], $after['agreed'] - $before['agreed'], $after['exam'] - $before['exam'],
+                $after['confirmed'] - $before['confirmed'],
+            ]
+        );
+        // What the report gave is still kept beside the codes.
+        $this->assertSame(
+            json_encode($suggested),
+            QueryUtils::fetchSingleValue('SELECT `suggested_json` FROM `gifford_dx` WHERE `accession` = ?', 'suggested_json', [$accession('B')])
+        );
+        // A second pass changes nothing.
+        $dx->settleByExam($now);
+        $this->assertSame($after, $dx->tally());
+
+        $this->post(dx: $dx);
+
+        $this->assertSame(
+            ['posted', 'posted', 'posted', 'posted', 'held', 'posted', 'held'],
+            array_map(fn (int $id): string => self::text($this->line($id)['status']), [$screen, $mammogram, $ultrasound, $kept, $sameDay, $negative, $late])
+        );
+        $callBack = DxRule::CALL_BACK;
+        // The procedure code and the side are as Gifford sent them.
+        $this->assertSame([['ICD10', $callBack, ''], ['ICD10', $lump, ''], ['CPT4', '77065', "ICD10|$callBack:ICD10|$lump:"]], $this->billed($mammogram));
+        $this->assertStringContainsString('LT', $this->billedModifier($mammogram));
+        $this->assertSame([['ICD10', $callBack, ''], ['CPT4', '76642', "ICD10|$callBack:"]], $this->billed($ultrasound));
+        // The call back's code is not offered for the other exam of that day.
+        $waiting = array_values(array_filter($dx->pending(), fn ($p): bool => $p->accession === $accession('G')));
+        $this->assertSame([[]], array_map(static fn ($p): array => $p->sameDay, $waiting));
+    }
+
     public function testWithoutCodingFromTheReportALineWithNoDiagnosisIsStillHeld(): void
     {
         [$lineId] = $this->stage([$this->row(['enc_dx_codes' => ''])]);

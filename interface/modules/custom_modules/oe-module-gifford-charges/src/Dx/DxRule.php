@@ -24,7 +24,10 @@ namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Dx;
  * Diagnoses.
  *
  * A screening mammogram needs none of that: the exam says the diagnosis (byExam()), as
- * the practice's own coding screen has always auto-coded it.
+ * the practice's own coding screen has always auto-coded it. So does a screening call
+ * back: the additional imaging after a screening mammogram read as BI-RADS 0, which the
+ * Vermont payers cover as part of the screening only with an abnormal-mammogram
+ * diagnosis first (Blue Cross VT provider handbook, section 6.7D).
  */
 final class DxRule
 {
@@ -39,8 +42,23 @@ final class DxRule
     /** Encounter for screening mammogram for malignant neoplasm of breast. */
     public const SCREENING_MAMMOGRAM = 'Z12.31';
 
-    /** gifford_dx.source of an accession byExam() settled. */
+    /** gifford_dx.source of a screening mammogram byExam() settled. */
     public const EXAM_SOURCE = 'exam: screening mammogram';
+
+    /** The exams a screening is called back for: diagnostic mammogram, breast ultrasound. */
+    public const CALL_BACK_CPTS = ['77065', '77066', '76641', '76642'];
+
+    /** What can ride on a call back's accession beside them: the tomosynthesis codes. */
+    public const CALL_BACK_ADD_ON_CPTS = ['G0279', '77061', '77062'];
+
+    /** Other abnormal and inconclusive findings on diagnostic imaging of breast. */
+    public const CALL_BACK = 'R92.8';
+
+    /** gifford_dx.source of a screening call back byExam() settled. */
+    public const CALL_BACK_SOURCE = 'exam: screening call back';
+
+    /** How long after the screening its additional imaging still counts as the call back. */
+    public const CALL_BACK_DAYS = 90;
 
     public const MEDICAID = 'medicaid';
     public const MEDICARE = 'medicare';
@@ -56,10 +74,20 @@ final class DxRule
      * @param list<string> $cpts the accession's procedure codes
      * @param string $payerClass one of the constants, from payerClass()
      * @param string $location Gifford's location for the study
+     * @param bool $followsIncompleteScreening the patient's last screening mammogram in the
+     *        CALL_BACK_DAYS before was read as BI-RADS 0
      */
-    public static function decide(array $suggested, array $gifford, array $invalid, array $cpts, string $payerClass, string $location, DxLists $lists): DxDecision
-    {
-        $exam = self::byExam($cpts, $gifford, $invalid);
+    public static function decide(
+        array $suggested,
+        array $gifford,
+        array $invalid,
+        array $cpts,
+        string $payerClass,
+        string $location,
+        DxLists $lists,
+        bool $followsIncompleteScreening = false,
+    ): DxDecision {
+        $exam = self::byExam($cpts, $gifford, $invalid, $followsIncompleteScreening);
         if ($exam !== null) {
             return $exam;
         }
@@ -91,26 +119,59 @@ final class DxRule
      * and no coder; null when the exam does not say. A screening mammogram (every
      * procedure code on the accession is the screening or its 3-D add-on) posts with
      * Z12.31, then the first other code Gifford sent that is valid for coding (a family
-     * history, say).
+     * history, say). A screening call back (isCallBackExam(), after a screening read as
+     * BI-RADS 0) posts with R92.8, then the first other valid code Gifford sent that is
+     * not the screening code: the procedure code and the side stay as Gifford sent them.
      *
      * @param list<string> $cpts the accession's procedure codes
      * @param list<string> $gifford the codes Gifford sent for the visit
-     * @param list<string> $invalid the codes among Z12.31 and Gifford's that are not valid for coding
+     * @param list<string> $invalid the codes among Z12.31, R92.8 and Gifford's that are not valid for coding
+     * @param bool $followsIncompleteScreening the patient's last screening mammogram in the
+     *        CALL_BACK_DAYS before was read as BI-RADS 0
      */
-    public static function byExam(array $cpts, array $gifford, array $invalid): ?DxDecision
+    public static function byExam(array $cpts, array $gifford, array $invalid, bool $followsIncompleteScreening = false): ?DxDecision
     {
-        if ($cpts === [] || array_diff($cpts, self::SCREENING_MAMMOGRAM_CPTS) !== [] || in_array(self::SCREENING_MAMMOGRAM, $invalid, true)) {
-            return null;
+        if ($cpts !== [] && array_diff($cpts, self::SCREENING_MAMMOGRAM_CPTS) === [] && !in_array(self::SCREENING_MAMMOGRAM, $invalid, true)) {
+            return DxDecision::exam(self::withSecond(self::SCREENING_MAMMOGRAM, $gifford, $invalid, []), self::EXAM_SOURCE);
         }
-        $codes = [self::SCREENING_MAMMOGRAM];
+        if ($followsIncompleteScreening && self::isCallBackExam($cpts) && !in_array(self::CALL_BACK, $invalid, true)) {
+            // A screening code is never a call back's diagnosis.
+            return DxDecision::exam(self::withSecond(self::CALL_BACK, $gifford, $invalid, [self::SCREENING_MAMMOGRAM]), self::CALL_BACK_SOURCE);
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the accession is the kind of exam a screening is called back for: a
+     * diagnostic mammogram or a breast ultrasound, with nothing else on it but the
+     * tomosynthesis codes.
+     *
+     * @param list<string> $cpts the accession's procedure codes
+     */
+    public static function isCallBackExam(array $cpts): bool
+    {
+        return array_intersect($cpts, self::CALL_BACK_CPTS) !== []
+            && array_diff($cpts, self::CALL_BACK_CPTS, self::CALL_BACK_ADD_ON_CPTS) === [];
+    }
+
+    /**
+     * The exam's own code, then the first other code Gifford sent that is valid for coding.
+     *
+     * @param list<string> $gifford
+     * @param list<string> $invalid
+     * @param list<string> $never codes that do not follow this exam's own
+     * @return non-empty-list<string>
+     */
+    private static function withSecond(string $first, array $gifford, array $invalid, array $never): array
+    {
         foreach ($gifford as $code) {
-            if ($code !== self::SCREENING_MAMMOGRAM && !in_array($code, $invalid, true)) {
-                $codes[] = $code;
-                break;
+            if (!in_array($code, [$first, ...$invalid, ...$never], true)) {
+                return [$first, $code];
             }
         }
 
-        return DxDecision::exam($codes);
+        return [$first];
     }
 
     /**
