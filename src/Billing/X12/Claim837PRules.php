@@ -72,6 +72,18 @@ interface Claim837PRules
      */
     public function sendsLineRenderingProvider(Claim $claim, int $prockey, bool $default): bool;
 
+    /**
+     * The ordering provider of service line $prockey (loop 2420E) in place of the
+     * encounter's. Null keeps the encounter's, when it has one.
+     */
+    public function lineOrderingProvider(Claim $claim, int $prockey): ?LineProvider;
+
+    /**
+     * The referring provider of service line $prockey (loop 2420F), for a line referred
+     * by another provider than the claim's (loop 2310A). Null sends none.
+     */
+    public function lineReferringProvider(Claim $claim, int $prockey): ?LineProvider;
+
     /** Send loop 2410 (drug identification) for a line that has an NDC. */
     public function sendsNdc(Claim $claim, int $prockey): bool;
 

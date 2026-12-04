@@ -222,6 +222,59 @@ final class SiteWriter
     }
 
     /**
+     * This encounter of the patient, when it is still there and dated $dateOfService.
+     *
+     * @return ?array{encounter: int, pos_code: ?string}
+     */
+    public function encounterOn(int $pid, int $encounter, \DateTimeImmutable $dateOfService): ?array
+    {
+        $row = QueryUtils::querySingleRow(
+            'SELECT `encounter`, `pos_code` FROM `form_encounter` WHERE `pid` = ? AND `encounter` = ? AND DATE(`date`) = ?'
+            . ' ORDER BY `id` LIMIT 1',
+            [$pid, $encounter, $dateOfService->format('Y-m-d')]
+        );
+        if (!is_array($row) || !is_numeric($row['encounter'] ?? null)) {
+            return null;
+        }
+        $pos = $row['pos_code'] ?? null;
+
+        return [
+            'encounter' => (int) $row['encounter'],
+            'pos_code' => is_numeric($pos) ? sprintf('%02d', (int) $pos) : null,
+        ];
+    }
+
+    /**
+     * Whether claims to the insurance company go out as X12: it has an X12 partner. One
+     * without is billed on paper.
+     */
+    public function isElectronic(int $insuranceCompanyId): bool
+    {
+        $partner = QueryUtils::fetchSingleValue(
+            'SELECT `x12_default_partner_id` FROM `insurance_companies` WHERE `id` = ?',
+            'x12_default_partner_id',
+            [$insuranceCompanyId]
+        );
+
+        return is_numeric($partner) && (int) $partner > 0;
+    }
+
+    /**
+     * Whether a charge of the encounter has been billed: its claim was generated, or it
+     * was marked as cleared.
+     */
+    public function isBilled(int $pid, int $encounter): bool
+    {
+        $found = QueryUtils::fetchSingleValue(
+            'SELECT COUNT(*) AS n FROM `billing` WHERE `pid` = ? AND `encounter` = ? AND `activity` = 1 AND `billed` = 1',
+            'n',
+            [$pid, $encounter]
+        );
+
+        return is_numeric($found) && (int) $found > 0;
+    }
+
+    /**
      * A new encounter dated $dateOfService, with its forms row, as the New Encounter form saves it.
      */
     public function createEncounter(

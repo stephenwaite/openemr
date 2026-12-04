@@ -20,6 +20,8 @@ final class PostResult
     public int $held = 0;
     public int $duplicates = 0;
     public int $encountersCreated = 0;
+    /** Visits whose charges went on the encounter of another visit of the patient that day. */
+    public int $visitsJoined = 0;
     public int $patientsCreated = 0;
     /** Lines held for quality measure answers (counted in held too). */
     public int $measures = 0;
@@ -34,6 +36,7 @@ final class PostResult
             'held' => $this->held,
             'duplicates' => $this->duplicates,
             'encounters_created' => $this->encountersCreated,
+            'visits_joined' => $this->visitsJoined,
             'patients_created' => $this->patientsCreated,
             'measures' => $this->measures,
             'diagnoses' => $this->diagnoses,

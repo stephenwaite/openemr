@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace OpenEMR\Tests\Services\Modules\GiffordCharges;
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\GiffordClaimRules;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\PostedLineReferrers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxDecision;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRule;
@@ -36,7 +38,10 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReviewRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\ChargeBatchRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\StagedLine;
 use Composer\Autoload\ClassLoader;
+use OpenEMR\Billing\X125010837P;
 use OpenEMR\Common\Database\QueryUtils;
+use OpenEMR\Core\OEGlobalsBag;
+use OpenEMR\Events\Billing\Claim837PRulesEvent;
 use OpenEMR\Services\Utils\SQLUpgradeService;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
@@ -55,6 +60,11 @@ class ChargePosterTest extends TestCase
     private string $renderingNpi = '';
 
     private string $referringNpi = '';
+
+    /** The referring provider of a second visit the same day. */
+    private string $otherReferringNpi = '';
+
+    private int $partnerId = 0;
 
     /** A CPT-shaped code that exists only for this test, priced with 26. */
     private string $code = '';
@@ -106,6 +116,7 @@ class ChargePosterTest extends TestCase
         $this->mrn = 'MRT' . $this->token;
         $this->renderingNpi = '9' . str_pad($digits, 9, '1');
         $this->referringNpi = '8' . str_pad($digits, 9, '2');
+        $this->otherReferringNpi = '7' . str_pad($digits, 9, '3');
         $this->code = 'T' . substr($this->token, 0, 4);
         $this->bareCode = 'U' . substr($this->token, 0, 4);
         $this->payer = 'PAY' . $this->token;
@@ -166,7 +177,13 @@ class ChargePosterTest extends TestCase
             QueryUtils::sqlStatementThrowException('DELETE FROM `prices` WHERE `pr_id` = ?', [$id]);
             QueryUtils::sqlStatementThrowException('DELETE FROM `codes` WHERE `id` = ?', [$id]);
         }
-        QueryUtils::sqlStatementThrowException('DELETE FROM `users` WHERE `npi` IN (?, ?)', [$this->renderingNpi, $this->referringNpi]);
+        QueryUtils::sqlStatementThrowException(
+            'DELETE FROM `users` WHERE `npi` IN (?, ?, ?)',
+            [$this->renderingNpi, $this->referringNpi, $this->otherReferringNpi]
+        );
+        if ($this->partnerId > 0) {
+            QueryUtils::sqlStatementThrowException('DELETE FROM `x12_partners` WHERE `id` = ?', [$this->partnerId]);
+        }
         QueryUtils::sqlStatementThrowException('DELETE FROM `addresses` WHERE `foreign_id` = ?', [$this->companyId]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `insurance_companies` WHERE `id` = ?', [$this->companyId]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_payer_map` WHERE `mnemonic` LIKE ?', ['%' . $this->token]);
@@ -464,6 +481,246 @@ class ChargePosterTest extends TestCase
         $this->assertSame('posted', $this->line($none)['status']);
         $this->assertSame($this->line($other)['encounter'], $this->line($none)['encounter']);
         $this->assertTrue($this->ordererIsReferrer($none), 'the encounter posted earlier gets its ordering provider now');
+    }
+
+    public function testASecondVisitThatDayGoesOnTheFirstVisitsEncounter(): void
+    {
+        $this->billElectronically();
+        [$first, $second] = $this->stage([$this->row(), $this->otherVisitRow()]);
+
+        $result = $this->post();
+
+        $a = $this->line($first);
+        $b = $this->line($second);
+        $this->assertSame(['posted', 'posted'], [$a['status'], $b['status']]);
+        $this->assertSame(self::text($a['encounter']), self::text($b['encounter']), 'one encounter, so one claim, for the day');
+        $this->assertGreaterThanOrEqual(1, $result->visitsJoined);
+
+        // The encounter is the first visit's: its number and its referring provider.
+        $encounters = QueryUtils::fetchRecords(
+            'SELECT e.`external_id`, u.`npi` FROM `form_encounter` AS e LEFT JOIN `users` AS u ON u.`id` = e.`referring_provider_id` WHERE e.`pid` = ?',
+            [$a['pid']]
+        );
+        $this->assertSame([['GH-' . $this->token, $this->referringNpi]], array_map(self::text2(...), $encounters));
+
+        // The second visit's referring provider is in the address book, and is read back
+        // for its charge when the claim is generated.
+        $entry = QueryUtils::querySingleRow('SELECT `lname`, `fname`, `abook_type` FROM `users` WHERE `npi` = ?', [$this->otherReferringNpi]);
+        $this->assertSame(['Second', 'Sam', 'external_provider'], self::text2($entry));
+        $referrers = new PostedLineReferrers();
+        $own = $referrers->ofBillingLine(self::int($b['billing_id']));
+        $this->assertNotNull($own);
+        $this->assertSame(['Second', 'Sam', $this->otherReferringNpi], [$own->lastName, $own->firstName, $own->npi]);
+        $this->assertSame($this->referringNpi, $referrers->ofBillingLine(self::int($a['billing_id']))?->npi);
+        $this->assertNull($referrers->ofBillingLine(0), 'a charge that is not from a Gifford file');
+    }
+
+    public function testAVisitThatDiffersInWhatAClaimCarriesOnceKeepsItsOwnEncounter(): void
+    {
+        $this->billElectronically();
+        $differences = [
+            'P' => ['chg_pos' => '22'],
+            'M' => ['ins1_member_id' => '99999'],
+            'A' => ['enc_auth_num' => 'AUTH' . $this->token],
+            'C' => ['enc_accident_date' => '08/19/2026'],
+        ];
+        $pairs = [];
+        foreach ($differences as $letter => $difference) {
+            $patient = ['pat_mrn' => $this->mrn . $letter];
+            $pairs[$letter] = $this->stage([
+                $this->row($patient + ['encounter_num' => "GH-1$letter" . $this->token, 'chg_accession' => "A$letter" . $this->token]),
+                $this->otherVisitRow($patient + $difference + ['encounter_num' => "GH-2$letter" . $this->token, 'chg_accession' => "B$letter" . $this->token]),
+            ]);
+        }
+        // A referring provider the claim could not name: held on its own, as before.
+        [, $unnamed] = $this->stage([
+            $this->row(['pat_mrn' => $this->mrn . 'R', 'encounter_num' => 'GH-1R' . $this->token, 'chg_accession' => 'AR' . $this->token]),
+            $this->otherVisitRow(['pat_mrn' => $this->mrn . 'R', 'encounter_num' => 'GH-2R' . $this->token, 'chg_accession' => 'BR' . $this->token, 'prov_ref_npi' => '']),
+        ]);
+
+        $this->post();
+
+        foreach ($pairs as $letter => [$first, $second]) {
+            $a = $this->line($first);
+            $b = $this->line($second);
+            $this->assertSame(['posted', 'posted'], [$a['status'], $b['status']], "case $letter");
+            $this->assertNotSame(self::text($a['encounter']), self::text($b['encounter']), "case $letter");
+        }
+        $this->assertSame('held', $this->line($unnamed)['status']);
+        $this->assertStringStartsWith('no referring provider:', $this->problems($unnamed)[0]);
+    }
+
+    public function testAVisitDoesNotJoinABilledEncounterButTheRestOfAJoinedVisitFollowsIt(): void
+    {
+        $this->billElectronically();
+        [$first, $second] = $this->stage([$this->row(), $this->otherVisitRow()]);
+        $this->post();
+        $encounter = self::text($this->line($first)['encounter']);
+        $this->assertSame($encounter, self::text($this->line($second)['encounter']));
+
+        // The claim goes out. A third visit that day starts an encounter of its own; a
+        // late charge of the second visit goes where the visit's charges are.
+        QueryUtils::sqlStatementThrowException('UPDATE `billing` SET `billed` = 1 WHERE `encounter` = ?', [$encounter]);
+        $third = 'V' . substr($this->token, 0, 4);
+        $late = 'W' . substr($this->token, 0, 4);
+        $this->price($third, '', '90.00');
+        $this->price($late, '', '95.00');
+        [$newVisit, $lateCharge] = $this->stage([
+            $this->otherVisitRow(['encounter_num' => 'GH-3' . $this->token, 'chg_accession' => 'C' . $this->token, 'chg_cpt' => $third]),
+            $this->otherVisitRow(['chg_accession' => 'D' . $this->token, 'chg_cpt' => $late]),
+        ]);
+
+        $this->post();
+
+        $this->assertSame(['posted', 'posted'], [$this->line($newVisit)['status'], $this->line($lateCharge)['status']]);
+        $this->assertNotSame($encounter, self::text($this->line($newVisit)['encounter']));
+        $this->assertSame($encounter, self::text($this->line($lateCharge)['encounter']));
+    }
+
+    public function testVisitsOfAPaperPayerShareAnEncounterOnlyWithOneReferringProvider(): void
+    {
+        // The test's payer has no X12 partner: its claims go on paper, with room for one
+        // referring provider.
+        $same = ['pat_mrn' => $this->mrn . 'S', 'prov_ref_name' => 'Sender, Sue', 'prov_ref_npi' => $this->referringNpi];
+        [$first, $second, $sameFirst, $sameSecond] = $this->stage([
+            $this->row(),
+            $this->otherVisitRow(),
+            $this->row(['pat_mrn' => $this->mrn . 'S', 'encounter_num' => 'GH-1S' . $this->token, 'chg_accession' => 'AS' . $this->token]),
+            $this->otherVisitRow($same + ['encounter_num' => 'GH-2S' . $this->token, 'chg_accession' => 'BS' . $this->token]),
+        ]);
+
+        $this->post();
+
+        $this->assertSame(['posted', 'posted'], [$this->line($first)['status'], $this->line($second)['status']]);
+        $this->assertNotSame(self::text($this->line($first)['encounter']), self::text($this->line($second)['encounter']));
+        $this->assertSame(['posted', 'posted'], [$this->line($sameFirst)['status'], $this->line($sameSecond)['status']]);
+        $this->assertSame(self::text($this->line($sameFirst)['encounter']), self::text($this->line($sameSecond)['encounter']));
+    }
+
+    public function testTheClaimNamesAJoinedVisitsReferringProviderOnItsOwnLines(): void
+    {
+        $this->billElectronically();
+        [$first, $second] = $this->stage([$this->row(), $this->otherVisitRow()]);
+        $this->post();
+        $line = $this->line($first);
+        $pid = self::int($line['pid']);
+        $encounter = self::int($line['encounter']);
+        $this->assertSame($encounter, self::int($this->line($second)['encounter']));
+
+        $own = 'NM1*DN*1*SECOND*SAM****XX*' . $this->otherReferringNpi;
+        $claim = $this->claimSegments($pid, $encounter);
+        $header = array_slice($claim, 0, self::firstIndex($claim, 'LX*'));
+        $this->assertContains('NM1*DN*1*SENDER*SUE****XX*' . $this->referringNpi, $header, 'the claim names the encounter\'s referring provider');
+        $this->assertNotContains($own, $header);
+        $this->assertNotContains($own, $this->serviceLine($claim, $this->code), 'the first visit\'s charge has the claim\'s');
+        $this->assertContains($own, $this->serviceLine($claim, $this->bareCode));
+        $this->assertSame([], array_filter($claim, static fn (string $segment): bool => str_starts_with($segment, 'NM1*DK*')), 'no ordering provider on the encounter');
+
+        // Act 111: the encounter's referring provider is its ordering provider too. Each
+        // charge then names the provider who ordered it.
+        (new SiteWriter())->orderingProviderFromReferrer($pid, $encounter);
+        $claim = $this->claimSegments($pid, $encounter);
+        $this->assertContains('NM1*DK*1*SENDER*SUE****XX*' . $this->referringNpi, $this->serviceLine($claim, $this->code));
+        $this->assertContains('NM1*DK*1*SECOND*SAM****XX*' . $this->otherReferringNpi, $this->serviceLine($claim, $this->bareCode));
+        $this->assertNotContains('NM1*DK*1*SENDER*SUE****XX*' . $this->referringNpi, $this->serviceLine($claim, $this->bareCode));
+    }
+
+    /**
+     * The 837P for the encounter, generated with the Gifford claim rules, as segments.
+     *
+     * @return list<string>
+     */
+    private function claimSegments(int $pid, int $encounter): array
+    {
+        // The claim reads the billing facility's tax id.
+        QueryUtils::sqlStatementThrowException("UPDATE `facility` SET `federal_ein` = '03-0000000' WHERE `id` = ?", [$this->facilityId]);
+        $facilityId = $this->facilityId;
+        $listener = static function (Claim837PRulesEvent $event) use ($facilityId): void {
+            $event->setRules(new GiffordClaimRules($event->getRules(), $facilityId, new PostedLineReferrers()));
+        };
+        $dispatcher = OEGlobalsBag::getInstance()->getKernel()->getEventDispatcher();
+        $dispatcher->addListener(Claim837PRulesEvent::EVENT_NAME, $listener, -1000);
+        try {
+            $log = '';
+            $x12 = X125010837P::genX12837P($pid, $encounter, $this->partnerId, $log);
+        } finally {
+            $dispatcher->removeListener(Claim837PRulesEvent::EVENT_NAME, $listener);
+        }
+        $this->assertIsString($x12);
+
+        return array_values(array_filter(array_map(trim(...), explode('~', $x12)), static fn (string $segment): bool => $segment !== ''));
+    }
+
+    /**
+     * Give the test's payer an X12 partner: its claims go out electronically.
+     */
+    private function billElectronically(): void
+    {
+        $this->partnerId = QueryUtils::generateId();
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO `x12_partners` (`id`, `name`, `id_number`, `x12_sender_id`, `x12_receiver_id`, `processing_format`)"
+            . " VALUES (?, ?, '123456789', 'SENDER', 'RECEIVER', 'standard')",
+            [$this->partnerId, 'Partner ' . $this->token]
+        );
+        QueryUtils::sqlStatementThrowException(
+            'UPDATE `insurance_companies` SET `x12_default_partner_id` = ? WHERE `id` = ?',
+            [$this->partnerId, $this->companyId]
+        );
+    }
+
+    /**
+     * The segments of the service line (loop 2400) billing this code.
+     *
+     * @param list<string> $claim
+     * @return list<string>
+     */
+    private function serviceLine(array $claim, string $code): array
+    {
+        $line = [];
+        $found = false;
+        foreach ($claim as $segment) {
+            if (str_starts_with($segment, 'LX*') || str_starts_with($segment, 'SE*')) {
+                if ($found) {
+                    return $line;
+                }
+                $line = [];
+            }
+            $line[] = $segment;
+            $found = $found || str_starts_with($segment, 'SV1*HC:' . $code);
+        }
+        $this->fail("no service line for $code");
+    }
+
+    /**
+     * @param list<string> $claim
+     */
+    private static function firstIndex(array $claim, string $prefix): int
+    {
+        foreach ($claim as $i => $segment) {
+            if (str_starts_with($segment, $prefix)) {
+                return $i;
+            }
+        }
+
+        return count($claim);
+    }
+
+    /**
+     * Another visit of the same patient the same day: another exam, referred by another provider.
+     *
+     * @param array<string, string> $overrides
+     * @return array<string, string>
+     */
+    private function otherVisitRow(array $overrides = []): array
+    {
+        return $this->row($overrides + [
+            'encounter_num' => 'GH-2' . $this->token,
+            'chg_accession' => 'B' . $this->token,
+            'chg_cpt' => $this->bareCode,
+            'chg_location' => 'GHC.OTHER',
+            'prov_ref_name' => 'Second, Sam',
+            'prov_ref_npi' => $this->otherReferringNpi,
+        ]);
     }
 
     /**

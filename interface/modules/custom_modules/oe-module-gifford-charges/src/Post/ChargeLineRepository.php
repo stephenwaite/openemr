@@ -140,6 +140,35 @@ final class ChargeLineRepository
     }
 
     /**
+     * The visits posted for the patient on this date: each visit number with the
+     * encounter its charges are on and the row of its first posted line. A visit posted
+     * to two encounters comes once for each.
+     *
+     * @return list<array{encounter: int, visit_number: string, raw: array<string, string>}>
+     */
+    public function postedVisits(string $mrn, \DateTimeImmutable $dateOfService): array
+    {
+        $rows = QueryUtils::fetchRecords(
+            'SELECT `encounter`, `visit_number`, `raw_json` FROM `gifford_charge_line`'
+            . ' WHERE `mrn` = ? AND `date_of_service` = ? AND `status` = ? AND `encounter` IS NOT NULL'
+            . ' ORDER BY `encounter`, `batch_id`, `line_number`',
+            [$mrn, $dateOfService->format('Y-m-d'), LineStatus::Posted->value]
+        );
+        $visits = [];
+        foreach ($rows as $row) {
+            $encounter = self::int($row['encounter'] ?? null);
+            $visitNumber = self::text($row['visit_number'] ?? null);
+            $visits[$encounter . ' ' . $visitNumber] ??= [
+                'encounter' => $encounter,
+                'visit_number' => $visitNumber,
+                'raw' => self::rawValues($row['raw_json'] ?? null),
+            ];
+        }
+
+        return array_values($visits);
+    }
+
+    /**
      * Whether one of $codes is posted for the patient on this date.
      *
      * @param non-empty-list<string> $codes

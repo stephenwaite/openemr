@@ -19,6 +19,7 @@
 namespace OpenEMR\Billing;
 
 use OpenEMR\Billing\Claim;
+use OpenEMR\Billing\X12\LineProvider;
 use OpenEMR\Billing\X12\X12Amount;
 use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Events\Billing\Claim837PRulesEvent;
@@ -1590,8 +1591,20 @@ class X125010837P
             // Segment NM1 (Loop 2420D Supervising Provider Name) omitted.
             // Segment REF (Loop 2420D Supervising Provider Secondary Identification) omitted.
 
-            // Loop 2420E, Ordering Provider
-            if ($claim->orderer ?? null) {
+            // Loop 2420E, Ordering Provider: the line's own when the rules name one,
+            // else the encounter's.
+            $lineOrderer = $rules->lineOrderingProvider($claim, $prockey);
+            if ($lineOrderer !== null) {
+                ++$edicount;
+                $out .= self::lineProviderName($claim, 'DK', $lineOrderer);
+                if ($lineOrderer->street !== '' && $lineOrderer->city !== '') {
+                    ++$edicount;
+                    $out .= "N3" . "*" . $claim->x12Clean($lineOrderer->street) . "~\n";
+                    ++$edicount;
+                    $out .= "N4" . "*" . $claim->x12Clean($lineOrderer->city) . "*" .
+                        $claim->x12Clean($lineOrderer->state) . "*" . $claim->x12Zip($lineOrderer->zip) . "~\n";
+                }
+            } elseif ($claim->orderer ?? null) {
                 ++$edicount;
                 $out .= "NM1" .
                     "*" . "DK" .
@@ -1613,7 +1626,14 @@ class X125010837P
                 }
             }
 
-            // Segment NM1 (Referring Provider Name) omitted.
+            // Loop 2420F, Referring Provider: only for a line referred by another
+            // provider than the claim's (loop 2310A).
+            $lineReferrer = $rules->lineReferringProvider($claim, $prockey);
+            if ($lineReferrer !== null) {
+                ++$edicount;
+                $out .= self::lineProviderName($claim, 'DN', $lineReferrer);
+            }
+
             // Segment REF (Referring Provider Secondary Identification) omitted.
             // Segments NM1*PW, N3, N4 (Ambulance Pick-Up Location) omitted.
             // Segments NM1*45, N3, N4 (Ambulance Drop-Off Location) omitted.
@@ -1740,5 +1760,23 @@ class X125010837P
 
         $log .= "\n";
         return $out;
+    }
+
+    /**
+     * NM1 of a provider named on one service line: DK ordering (loop 2420E), DN
+     * referring (loop 2420F).
+     */
+    private static function lineProviderName(Claim $claim, string $qualifier, LineProvider $provider): string
+    {
+        return "NM1" .
+            "*" . $qualifier .
+            "*" . "1" .
+            "*" . $claim->x12Clean($provider->lastName) .
+            "*" . $claim->x12Clean($provider->firstName) .
+            "*" . $claim->x12Clean($provider->middleName) .
+            "*" .
+            "*" .
+            "*" . "XX" .
+            "*" . $claim->x12Clean($provider->npi) . "~\n";
     }
 }

@@ -69,6 +69,16 @@ class DefaultClaim837PRules implements Claim837PRules
         return $default;
     }
 
+    public function lineOrderingProvider(Claim $claim, int $prockey): ?LineProvider
+    {
+        return null;
+    }
+
+    public function lineReferringProvider(Claim $claim, int $prockey): ?LineProvider
+    {
+        return null;
+    }
+
     public function sendsNdc(Claim $claim, int $prockey): bool
     {
         return true;
