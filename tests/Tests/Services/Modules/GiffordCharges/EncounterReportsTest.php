@@ -107,8 +107,9 @@ class EncounterReportsTest extends TestCase
         $reports = (new EncounterReports())->forEncounter($this->pid, $this->encounter);
 
         $this->assertSame(['A1' . $this->token, 'A2' . $this->token], array_column($reports, 'accession'));
-        $this->assertSame(['2026-08-20', ['70450'], 'Reader, Rae', '1234567893'], [
+        $this->assertSame(['2026-08-20', ['70450'], 'Reader, Rae', '1234567893', 'Sender, Sue', '1987654321'], [
             $reports[0]->dateOfService, $reports[0]->codes, $reports[0]->radiologist, $reports[0]->radiologistNpi,
+            $reports[0]->referrer, $reports[0]->referrerNpi,
         ]);
         $this->assertSame(
             [['Signed', "EXAM: CT head\n\nIMPRESSION: Normal."], ['Addendum', "EXAM: CT head\n\nADDENDUM: Compared with 2025."]],
@@ -143,7 +144,10 @@ class EncounterReportsTest extends TestCase
 
         $html = $block->html($this->pid, $this->encounter);
 
-        $this->assertStringContainsString('<summary>Radiology Report: Accession A1' . $this->token . ' (70450)</summary>', $html);
+        $this->assertStringContainsString(
+            '<summary>Radiology Report: Accession A1' . $this->token . ' (70450); Radiologist: Reader, Rae; Referring Provider: Sender, Sue</summary>',
+            $html
+        );
         $this->assertStringContainsString('<div class="small text-muted">Signed; Signed on 10/21/2026 09:31; Reader, Rae (NPI 1234567893)</div>', $html);
         $this->assertStringContainsString(">EXAM: CT head\n\nIMPRESSION: &lt;Normal&gt;</pre>", $html);
         $this->assertStringContainsString(
@@ -191,6 +195,8 @@ class EncounterReportsTest extends TestCase
             'enc_dx_codes' => 'R42',
             'prov_rend_name' => 'Reader, Rae',
             'prov_rend_npi' => '1234567893',
+            'prov_ref_name' => 'Sender, Sue',
+            'prov_ref_npi' => '1987654321',
             'chg_dos' => '08/20/2026',
             'chg_cpt' => $code,
             'chg_units' => '1',

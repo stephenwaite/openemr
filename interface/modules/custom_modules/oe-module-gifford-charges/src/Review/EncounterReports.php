@@ -93,13 +93,13 @@ final readonly class EncounterReports
      */
     public static function build(array $rows, int $pid, int $encounter): array
     {
-        /** @var array<string, array{accession: string, dateOfService: string, codes: list<string>, radiologist: string, npi: string, posted: bool, reports: array<string, ReportView>}> $found */
+        /** @var array<string, array{accession: string, dateOfService: string, codes: list<string>, radiologist: string, npi: string, referrer: string, referrerNpi: string, posted: bool, reports: array<string, ReportView>}> $found */
         $found = [];
         foreach ($rows as $row) {
             $accession = self::text($row['accession'] ?? null);
             $raw = self::raw($row['raw_json'] ?? null);
             $key = 'a' . $accession;
-            $found[$key] ??= ['accession' => $accession, 'dateOfService' => '', 'codes' => [], 'radiologist' => '', 'npi' => '', 'posted' => false, 'reports' => []];
+            $found[$key] ??= ['accession' => $accession, 'dateOfService' => '', 'codes' => [], 'radiologist' => '', 'npi' => '', 'referrer' => '', 'referrerNpi' => '', 'posted' => false, 'reports' => []];
             if (self::int($row['pid'] ?? null) === $pid && self::int($row['encounter'] ?? null) === $encounter) {
                 $found[$key]['posted'] = true;
                 $code = self::text($row['code'] ?? null);
@@ -112,6 +112,10 @@ final readonly class EncounterReports
                 if ($found[$key]['radiologist'] === '' && $found[$key]['npi'] === '') {
                     $found[$key]['radiologist'] = trim($raw['prov_rend_name'] ?? '');
                     $found[$key]['npi'] = trim($raw['prov_rend_npi'] ?? '');
+                }
+                if ($found[$key]['referrer'] === '' && $found[$key]['referrerNpi'] === '') {
+                    $found[$key]['referrer'] = trim($raw['prov_ref_name'] ?? '');
+                    $found[$key]['referrerNpi'] = trim($raw['prov_ref_npi'] ?? '');
                 }
             }
             $report = ReportView::fromRaw($raw);
@@ -133,6 +137,8 @@ final readonly class EncounterReports
                 $accession['radiologist'],
                 $accession['npi'],
                 $versions,
+                $accession['referrer'],
+                $accession['referrerNpi'],
             );
         }
 

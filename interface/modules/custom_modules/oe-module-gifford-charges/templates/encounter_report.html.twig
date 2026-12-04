@@ -34,6 +34,9 @@
                 {% if accession.radiologist or accession.radiologistNpi %}
                     <tr><th class="py-0 pl-0">{{ 'Radiologist'|xlt }}</th><td class="py-0">{{ accession.radiologist|text }}{% if accession.radiologistNpi %} ({{ 'NPI'|xlt }} {{ accession.radiologistNpi|text }}){% endif %}</td></tr>
                 {% endif %}
+                {% if accession.referrer or accession.referrerNpi %}
+                    <tr><th class="py-0 pl-0">{{ 'Referring Provider'|xlt }}</th><td class="py-0">{{ accession.referrer|text }}{% if accession.referrerNpi %} ({{ 'NPI'|xlt }} {{ accession.referrerNpi|text }}){% endif %}</td></tr>
+                {% endif %}
             </table>
             {% if accession.reports|length > 1 %}
                 <p class="small text-muted d-print-none">{{ 'Gifford sent this report more than once with changes. Each version follows, oldest first.'|xlt }}</p>
