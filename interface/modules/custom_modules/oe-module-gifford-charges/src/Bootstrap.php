@@ -20,6 +20,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportCciCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportDxCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportMeasuresCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportPayersCommand;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\MergeSameDayCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Globals\GiffordGlobals;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\EncounterReportLink;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\EncounterReports;
@@ -62,6 +63,7 @@ final readonly class Bootstrap
                 $event->setCommand(ImportCciCommand::class, new ImportCciCommand());
                 $event->setCommand(ImportDxCommand::class, new ImportDxCommand());
                 $event->setCommand(ImportMeasuresCommand::class, new ImportMeasuresCommand());
+                $event->setCommand(MergeSameDayCommand::class, new MergeSameDayCommand());
             }
         );
         $globals = $this->globals;

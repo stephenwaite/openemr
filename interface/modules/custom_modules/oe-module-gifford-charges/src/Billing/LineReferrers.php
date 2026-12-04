@@ -19,8 +19,11 @@ use OpenEMR\Billing\X12\LineProvider;
 interface LineReferrers
 {
     /**
-     * The referring provider of the charge posted as billing line $billingId, or null
-     * when the line is not from a Gifford file or its row has no 10-digit NPI.
+     * The referring provider Gifford's file names for the charge posted as billing line
+     * $billingId, when the charge is on the encounter of another visit of the patient that
+     * day. Null for a charge of the encounter's own visit (the encounter's referring
+     * provider is its), when the line is not from a Gifford file, or when its row has no
+     * 10-digit NPI.
      */
     public function ofBillingLine(int $billingId): ?LineProvider;
 }

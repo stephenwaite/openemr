@@ -583,7 +583,7 @@ final readonly class ChargePoster
     /**
      * Whether two visits agree in everything a claim carries once.
      */
-    private static function sameClaim(ParsedRow $a, ParsedRow $b): bool
+    public static function sameClaim(ParsedRow $a, ParsedRow $b): bool
     {
         if ($a->encounter === null || $b->encounter === null) {
             return false;
@@ -676,7 +676,7 @@ final readonly class ChargePoster
         return [$priced, $problems];
     }
 
-    private static function isNpi(string $value): bool
+    public static function isNpi(string $value): bool
     {
         return preg_match('/^\d{10}$/', $value) === 1;
     }

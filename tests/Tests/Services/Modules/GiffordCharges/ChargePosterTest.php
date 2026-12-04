@@ -28,9 +28,12 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\AddOnCodes;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargeLineRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\MergeSkip;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PostResult;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PostSettings;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SameDayMerge;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SameDayMerger;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SiteWriter;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\HeldLine;
@@ -515,7 +518,7 @@ class ChargePosterTest extends TestCase
         $own = $referrers->ofBillingLine(self::int($b['billing_id']));
         $this->assertNotNull($own);
         $this->assertSame(['Second', 'Sam', $this->otherReferringNpi], [$own->lastName, $own->firstName, $own->npi]);
-        $this->assertSame($this->referringNpi, $referrers->ofBillingLine(self::int($a['billing_id']))?->npi);
+        $this->assertNull($referrers->ofBillingLine(self::int($a['billing_id'])), 'the encounter\'s own visit follows the encounter');
         $this->assertNull($referrers->ofBillingLine(0), 'a charge that is not from a Gifford file');
     }
 
@@ -643,6 +646,185 @@ class ChargePosterTest extends TestCase
         $this->assertNotContains('NM1*DK*1*SENDER*SUE****XX*' . $this->referringNpi, $this->serviceLine($claim, $this->bareCode));
     }
 
+    public function testTheEncountersOwnVisitFollowsTheReferringProviderAPersonCorrected(): void
+    {
+        $this->billElectronically();
+        [$first] = $this->stage([$this->row(), $this->otherVisitRow()]);
+        $this->post();
+        $line = $this->line($first);
+        $pid = self::int($line['pid']);
+        $encounter = self::int($line['encounter']);
+
+        // Gifford named the wrong referring provider and a biller puts the right one on the encounter.
+        $corrected = QueryUtils::sqlInsert(
+            "INSERT INTO `users` (`username`, `password`, `authorized`, `active`, `fname`, `lname`, `npi`, `abook_type`)"
+            . " VALUES ('', '', 0, 1, 'Cora', 'Corrected', ?, 'external_provider')",
+            [$this->otherRenderingNpi]
+        );
+        QueryUtils::sqlStatementThrowException(
+            'UPDATE `form_encounter` SET `referring_provider_id` = ? WHERE `pid` = ? AND `encounter` = ?',
+            [$corrected, $pid, $encounter]
+        );
+
+        $claim = $this->claimSegments($pid, $encounter);
+        $header = array_slice($claim, 0, self::firstIndex($claim, 'LX*'));
+        $this->assertContains('NM1*DN*1*CORRECTED*CORA****XX*' . $this->otherRenderingNpi, $header);
+        $this->assertSame([], self::referringProviders($this->serviceLine($claim, $this->code)), 'the file\'s is not sent for the encounter\'s own visit');
+        $this->assertSame(['NM1*DN*1*SECOND*SAM****XX*' . $this->otherReferringNpi], self::referringProviders($this->serviceLine($claim, $this->bareCode)));
+    }
+
+    public function testVisitsPostedToEncountersOfTheirOwnMergeWhileNeitherIsBilled(): void
+    {
+        $this->billElectronically();
+        [$first, $second] = $this->splitDay('', ['enc_dx_codes' => 'I50.20,J18.9']);
+        $pid = self::int($this->line($first)['pid']);
+        $kept = self::int($this->line($first)['encounter']);
+        $emptied = self::int($this->line($second)['encounter']);
+        // Act 111 named the second visit's ordering provider on its claim.
+        (new SiteWriter())->orderingProviderFromReferrer($pid, $emptied);
+        $merger = new SameDayMerger();
+
+        $dry = $merger->run(false, $pid);
+        $this->assertCount(1, $dry);
+        $this->assertSame([$emptied, $kept, null, []], [$dry[0]->encounter, $dry[0]->into, $dry[0]->skipped, $dry[0]->saved]);
+        $this->assertSame($emptied, self::int($this->line($second)['encounter']), 'a dry run writes nothing');
+
+        /** @var list<array<string, mixed>> $saved */
+        $saved = [];
+        $done = $merger->run(true, $pid, static function (SameDayMerge $merge) use (&$saved): void {
+            $saved[] = $merge->saved;
+        });
+        $this->assertCount(1, $done);
+        $this->assertSame([$emptied, $kept, null], [$done[0]->encounter, $done[0]->into, $done[0]->skipped]);
+
+        // The charges are on the first visit's encounter, with the diagnosis it lacked.
+        $this->assertSame($kept, self::int($this->line($second)['encounter']));
+        $active = QueryUtils::fetchRecords(
+            'SELECT `code_type`, `code` FROM `billing` WHERE `pid` = ? AND `encounter` = ? AND `activity` = 1 ORDER BY `id`',
+            [$pid, $kept]
+        );
+        $this->assertSame(
+            [['ICD10', 'I50.20'], ['ICD10', 'Z95.811'], ['CPT4', $this->code], ['ICD10', 'J18.9'], ['CPT4', $this->bareCode]],
+            array_map(self::text2(...), $active)
+        );
+        $this->assertTrue($this->ordererIsReferrer($first), 'the lines still name who ordered them');
+
+        // The emptied encounter is gone, and what it was is saved; the diagnosis both had stays behind, off.
+        foreach (['form_encounter', 'forms'] as $table) {
+            $this->assertSame([], QueryUtils::fetchRecords('SELECT 1 FROM `' . $table . '` WHERE `pid` = ? AND `encounter` = ?', [$pid, $emptied]), $table);
+        }
+        $behind = QueryUtils::fetchRecords('SELECT `code`, `activity` FROM `billing` WHERE `pid` = ? AND `encounter` = ?', [$pid, $emptied]);
+        $this->assertSame([['I50.20', '0']], array_map(self::text2(...), $behind));
+        $this->assertCount(1, $saved);
+        $this->assertStringContainsString('"external_id":"GH-2' . $this->token . '"', json_encode($saved, JSON_THROW_ON_ERROR));
+
+        // The claim names the second visit's referring provider on its own charge.
+        $referrers = new PostedLineReferrers();
+        $this->assertSame($this->otherReferringNpi, $referrers->ofBillingLine(self::int($this->line($second)['billing_id']))?->npi);
+        $this->assertNull($referrers->ofBillingLine(self::int($this->line($first)['billing_id'])));
+        $this->assertSame([], $merger->run(true, $pid), 'nothing is left to merge');
+
+        // A late charge of the merged visit goes where the visit's charges are.
+        $lateCode = 'W' . substr($this->token, 0, 4);
+        $this->price($lateCode, '', '95.00');
+        [$late] = $this->stage([$this->otherVisitRow(['encounter_num' => 'GH-2' . $this->token, 'chg_accession' => 'D' . $this->token, 'chg_cpt' => $lateCode])]);
+        $this->post();
+        $this->assertSame(['posted', $kept], [$this->line($late)['status'], self::int($this->line($late)['encounter'])]);
+    }
+
+    public function testAMergeLeavesAnEncounterThatIsBilledOrThatAPersonWorkedOn(): void
+    {
+        $this->billElectronically();
+        $cases = [
+            'B' => [MergeSkip::Billed, []],
+            'T' => [MergeSkip::OtherBilled, []],
+            'C' => [MergeSkip::ClaimHistory, []],
+            'N' => [MergeSkip::Worked, []],
+            'F' => [MergeSkip::OtherForms, []],
+            'A' => [MergeSkip::DiffersOnClaim, ['enc_auth_num' => 'AUTH' . $this->token]],
+            'R' => [MergeSkip::ReferrerChanged, []],
+            'O' => [MergeSkip::BillingOptions, []],
+        ];
+        $merger = new SameDayMerger();
+        foreach ($cases as $letter => [$expected, $overrides]) {
+            [$first, $second] = $this->splitDay($letter, $overrides);
+            $pid = self::int($this->line($first)['pid']);
+            $kept = self::int($this->line($first)['encounter']);
+            $own = self::int($this->line($second)['encounter']);
+            if ($letter === 'O') {
+                // A person typed an authorization number on the second visit's encounter.
+                (new SiteWriter())->addBillingOptions($pid, $own, null, 'TYPED' . $this->token);
+            }
+            $statement = match ($letter) {
+                'B' => ['UPDATE `billing` SET `billed` = 1 WHERE `pid` = ? AND `encounter` = ?', [$pid, $own]],
+                'T' => ['UPDATE `billing` SET `billed` = 1 WHERE `pid` = ? AND `encounter` = ?', [$pid, $kept]],
+                'C' => [
+                    'INSERT INTO `claims` (`patient_id`, `encounter_id`, `version`, `payer_id`, `status`, `payer_type`, `bill_time`, `submitted_claim`)'
+                    . " VALUES (?, ?, 1, 0, 1, 0, NOW(), '')",
+                    [$pid, $own],
+                ],
+                'N' => ["UPDATE `form_encounter` SET `billing_note` = 'called the payer' WHERE `pid` = ? AND `encounter` = ?", [$pid, $own]],
+                'F' => [
+                    'INSERT INTO `forms` (`date`, `encounter`, `form_name`, `form_id`, `pid`, `user`, `groupname`, `authorized`, `formdir`)'
+                    . " VALUES (NOW(), ?, 'SOAP', 0, ?, 'admin', 'Default', 1, 'soap')",
+                    [$own, $pid],
+                ],
+                'R' => ['UPDATE `form_encounter` SET `referring_provider_id` = ? WHERE `pid` = ? AND `encounter` = ?', [$this->providerId, $pid, $own]],
+                default => null,
+            };
+            if ($statement !== null) {
+                QueryUtils::sqlStatementThrowException($statement[0], $statement[1]);
+            }
+
+            $outcomes = $merger->run(true, $pid);
+
+            $this->assertCount(1, $outcomes, "case $letter");
+            $this->assertSame([$own, null, $expected], [$outcomes[0]->encounter, $outcomes[0]->into, $outcomes[0]->skipped], "case $letter");
+            $this->assertSame($own, self::int($this->line($second)['encounter']), "case $letter");
+            $this->assertCount(2, QueryUtils::fetchRecords('SELECT 1 FROM `form_encounter` WHERE `pid` = ?', [$pid]), "case $letter");
+        }
+    }
+
+    public function testAMergeOfAPaperPayersVisitsNeedsOneReferringProvider(): void
+    {
+        // The test's payer has no X12 partner: one referring provider box on its claim.
+        [$first, $second] = $this->splitDay();
+        [$sameFirst, $sameSecond] = $this->splitDay('S', ['prov_ref_name' => 'Sender, Sue', 'prov_ref_npi' => $this->referringNpi]);
+        $merger = new SameDayMerger();
+
+        $outcomes = $merger->run(true, self::int($this->line($first)['pid']));
+        $this->assertSame([MergeSkip::PaperReferrers], array_map(static fn (SameDayMerge $merge): ?MergeSkip => $merge->skipped, $outcomes));
+        $this->assertNotSame(self::int($this->line($first)['encounter']), self::int($this->line($second)['encounter']));
+
+        $outcomes = $merger->run(true, self::int($this->line($sameFirst)['pid']));
+        $this->assertSame([null], array_map(static fn (SameDayMerge $merge): ?MergeSkip => $merge->skipped, $outcomes));
+        $this->assertSame(self::int($this->line($sameFirst)['encounter']), self::int($this->line($sameSecond)['encounter']));
+    }
+
+    /**
+     * Two visits of a patient's day on encounters of their own, as the import posted them
+     * before it put a day's visits on one.
+     *
+     * @param array<string, string> $second what the second visit's row has otherwise
+     * @return array{int, int} the two lines' ids
+     */
+    private function splitDay(string $suffix = '', array $second = []): array
+    {
+        $patient = $suffix === '' ? [] : ['pat_mrn' => $this->mrn . $suffix];
+        [$a] = $this->stage([$this->row($patient + ['encounter_num' => "GH-1$suffix" . $this->token, 'chg_accession' => "A$suffix" . $this->token])]);
+        $this->post();
+        $first = $this->line($a);
+        // A billed encounter takes no other visit.
+        QueryUtils::sqlStatementThrowException('UPDATE `billing` SET `billed` = 1 WHERE `pid` = ? AND `encounter` = ?', [$first['pid'], $first['encounter']]);
+        [$b] = $this->stage([$this->otherVisitRow($patient + $second + ['encounter_num' => "GH-2$suffix" . $this->token, 'chg_accession' => "B$suffix" . $this->token])]);
+        $this->post();
+        QueryUtils::sqlStatementThrowException('UPDATE `billing` SET `billed` = 0 WHERE `pid` = ? AND `encounter` = ?', [$first['pid'], $first['encounter']]);
+        $this->assertSame(['posted', 'posted'], [$first['status'], $this->line($b)['status']]);
+        $this->assertNotSame(self::int($first['encounter']), self::int($this->line($b)['encounter']));
+
+        return [$a, $b];
+    }
+
     /**
      * The 837P for the encounter, generated with the Gifford claim rules, as segments.
      *
@@ -716,6 +898,15 @@ class ChargePosterTest extends TestCase
     private static function renderingProviders(array $segments): array
     {
         return array_values(array_filter($segments, static fn (string $segment): bool => str_starts_with($segment, 'NM1*82*')));
+    }
+
+    /**
+     * @param list<string> $segments
+     * @return list<string> the referring provider segments among them
+     */
+    private static function referringProviders(array $segments): array
+    {
+        return array_values(array_filter($segments, static fn (string $segment): bool => str_starts_with($segment, 'NM1*DN*')));
     }
 
     /**

@@ -27,8 +27,13 @@ final class PostedLineReferrers implements LineReferrers
 {
     public function ofBillingLine(int $billingId): ?LineProvider
     {
+        // Only a charge on another visit's encounter: the encounter's own visit follows the
+        // referring provider on the encounter, which a person may have corrected since.
         $json = QueryUtils::fetchSingleValue(
-            'SELECT `raw_json` FROM `gifford_charge_line` WHERE `billing_id` = ? AND `status` = ? ORDER BY `id` DESC LIMIT 1',
+            'SELECT l.`raw_json` FROM `gifford_charge_line` AS l'
+            . ' JOIN `form_encounter` AS e ON e.`pid` = l.`pid` AND e.`encounter` = l.`encounter`'
+            . " WHERE l.`billing_id` = ? AND l.`status` = ? AND COALESCE(e.`external_id`, '') <> l.`visit_number`"
+            . ' ORDER BY l.`id` DESC LIMIT 1',
             'raw_json',
             [$billingId, LineStatus::Posted->value]
         );

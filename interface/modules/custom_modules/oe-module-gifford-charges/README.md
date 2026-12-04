@@ -81,12 +81,29 @@ in one transaction:
   Otherwise the visit gets its own encounter, as before. The shared encounter keeps the
   first visit's number (`external_id`) and referring provider. A charge referred by
   another provider names its own on the 837P (see below), and that provider is added to
-  the address book as for a new encounter. The visits may be read by different
+  the address book as for a new encounter. The first visit's own charges follow the
+  encounter's referring provider, so a person can correct it there; a joined visit's
+  comes from the file and cannot be changed on the encounter. The visits may be read by different
   radiologists: each charge has its own rendering provider, and the 837P names the one
   who is not the encounter's on the charge's line (loop 2420A). Once a visit's charges are on another visit's
   encounter, the visit's later charges go there too, billed or not. The posting run logs
   how many visits it joined (`visits_joined`). Encounters posted before this stay as
-  they are.
+  they are until the command below is run.
+
+  `bin/console gifford:same-day-merge --site=<site>` is the one-time repair for the days
+  posted to separate encounters before this. By the same rule it moves the later
+  encounter's charges, measure codes and the diagnoses the earlier one lacks onto the
+  earlier encounter, points the Gifford lines there and deletes the emptied encounter
+  (left in place it would keep the visit number and take the visit's late charges). It
+  leaves a day alone, and counts why, when a charge of either encounter is billed, or the
+  later one has more than the import wrote: a claim on record, a payment, adjustment,
+  statement or billing note, another form, a linked document, order or issue, Misc
+  Billing Options that differ from the earlier encounter's, or a referring or ordering
+  provider a person changed. Without `--apply` it only counts, and the counts name no
+  patient. `--apply` needs `--save=<file>`, which gets every row as it was before each
+  merge, one JSON line per merge, to undo one by hand. `--pid=<pid>` limits it to one
+  patient; `--list` adds each encounter's claim id and date. The `--list` output and the
+  `--save` file stay on the server. Run it when nobody has those encounters open.
 - **Accident claims:** a new encounter gets a Misc Billing Options form when the visit is
   an accident claim: `enc_workcomp` is `Y`, or there is an `enc_accident_date`, or the
   primary payer's insurance type is workers' compensation, automobile medical or liability.
