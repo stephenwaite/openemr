@@ -714,3 +714,13 @@ CREATE TABLE `form_observation_sequence` (
 #IfTable form_observation_sequence
 INSERT INTO `form_observation_sequence` (`id`) SELECT `seed`.`id` FROM (SELECT GREATEST(COALESCE(MAX(`id`), 0), COALESCE(MAX(`form_id`), 0)) AS `id` FROM `form_observation`) AS `seed` WHERE NOT EXISTS (SELECT 1 FROM `form_observation_sequence`);
 #EndIf
+
+-- v_database 590: a charge's own referring and ordering provider, for a service line referred or
+-- ordered by another provider than the encounter's (837P loops 2420F and 2420E).
+#IfMissingColumn billing referring_provider_id
+ALTER TABLE `billing` ADD COLUMN `referring_provider_id` bigint(20) DEFAULT NULL COMMENT 'users.id of the provider who referred this charge; empty means the referring provider of the encounter';
+#EndIf
+
+#IfMissingColumn billing ordering_provider_id
+ALTER TABLE `billing` ADD COLUMN `ordering_provider_id` bigint(20) DEFAULT NULL COMMENT 'users.id of the provider who ordered this charge; empty means the ordering provider of the encounter';
+#EndIf
