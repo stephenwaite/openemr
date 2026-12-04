@@ -59,7 +59,9 @@ final readonly class EncounterReportLink
     }
 
     /**
-     * One accession: its number and codes always in view, its report folded.
+     * One accession: its number, codes, radiologist and referring provider always in
+     * view, its report folded. The encounter names one provider and one referring
+     * provider; an encounter shared by two visits of a day has an exam of each.
      */
     private static function accession(EncounterReport $accession): string
     {
@@ -67,6 +69,12 @@ final readonly class EncounterReportLink
             . text($accession->accession);
         if ($accession->codes !== []) {
             $html .= ' (' . text(implode(', ', $accession->codes)) . ')';
+        }
+        if ($accession->radiologist !== '') {
+            $html .= '; ' . xlt('Radiologist') . ': ' . text($accession->radiologist);
+        }
+        if ($accession->referrer !== '') {
+            $html .= '; ' . xlt('Referring Provider') . ': ' . text($accession->referrer);
         }
         $html .= '</summary>';
         foreach ($accession->reports as $report) {

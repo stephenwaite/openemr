@@ -22,6 +22,8 @@ final readonly class EncounterReport
      * @param string $radiologist the rendering provider as Gifford named them, or ''
      * @param non-empty-list<ReportView> $reports each version of the report Gifford sent, in the order sent:
      *        more than one when a later file sent the accession again with a changed report
+     * @param string $referrer the referring provider as Gifford named them, or ''. On an encounter shared
+     *        by two visits it may be another than the encounter's
      */
     public function __construct(
         public string $accession,
@@ -30,6 +32,8 @@ final readonly class EncounterReport
         public string $radiologist,
         public string $radiologistNpi,
         public array $reports,
+        public string $referrer = '',
+        public string $referrerNpi = '',
     ) {
     }
 }

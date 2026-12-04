@@ -81,7 +81,9 @@ in one transaction:
   Otherwise the visit gets its own encounter, as before. The shared encounter keeps the
   first visit's number (`external_id`) and referring provider. A charge referred by
   another provider names its own on the 837P (see below), and that provider is added to
-  the address book as for a new encounter. Once a visit's charges are on another visit's
+  the address book as for a new encounter. The visits may be read by different
+  radiologists: each charge has its own rendering provider, and the 837P names the one
+  who is not the encounter's on the charge's line (loop 2420A). Once a visit's charges are on another visit's
   encounter, the visit's later charges go there too, billed or not. The posting run logs
   how many visits it joined (`visits_joined`). Encounters posted before this stay as
   they are.
@@ -316,15 +318,19 @@ For users with Accounting > Billing (write):
 A report is kept with its charge line and nowhere else in the chart. Once the charge has
 posted, the encounter page shows it above the visit summary (for users with Accounting >
 Billing, on an encounter posted from a Gifford file that sent a report): a line per
-accession, `Radiology Report: Accession 123456 (71046)`, which opens to the report with
-its status, signed time and the radiologist Gifford named. When a later file sent the
+accession, `Radiology Report: Accession 123456 (71046); Radiologist: Reader, Rae;
+Referring Provider: Sender, Sue`, which opens to the report with its status, signed time
+and the radiologist Gifford named. The encounter itself names one provider and one
+referring provider, so on an encounter shared by two visits of a day this line is where
+each exam's own shows. When a later file sent the
 accession again with a changed report (an addendum), each version is shown, oldest
 first.
 
 **Print Radiology Report** under them opens `public/report.php` in a new window: for
 each accession, the patient, date of birth, medical record number, claim ID
 (pid-encounter, as the Billing Manager shows it), date of service, accession, procedure
-codes as posted, the radiologist and the report, one accession to a page when printed.
+codes as posted, the radiologist, the referring provider and the report, one accession to
+a page when printed.
 **Print** there sends it to the printer or to a PDF, for a payer that asks for the
 report (an accident or work comp claim).
 

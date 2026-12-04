@@ -64,6 +64,9 @@ class ChargePosterTest extends TestCase
     /** The referring provider of a second visit the same day. */
     private string $otherReferringNpi = '';
 
+    /** Another radiologist, who reads the second visit in the claim test. */
+    private string $otherRenderingNpi = '';
+
     private int $partnerId = 0;
 
     /** A CPT-shaped code that exists only for this test, priced with 26. */
@@ -117,6 +120,7 @@ class ChargePosterTest extends TestCase
         $this->renderingNpi = '9' . str_pad($digits, 9, '1');
         $this->referringNpi = '8' . str_pad($digits, 9, '2');
         $this->otherReferringNpi = '7' . str_pad($digits, 9, '3');
+        $this->otherRenderingNpi = '6' . str_pad($digits, 9, '4');
         $this->code = 'T' . substr($this->token, 0, 4);
         $this->bareCode = 'U' . substr($this->token, 0, 4);
         $this->payer = 'PAY' . $this->token;
@@ -178,8 +182,8 @@ class ChargePosterTest extends TestCase
             QueryUtils::sqlStatementThrowException('DELETE FROM `codes` WHERE `id` = ?', [$id]);
         }
         QueryUtils::sqlStatementThrowException(
-            'DELETE FROM `users` WHERE `npi` IN (?, ?, ?)',
-            [$this->renderingNpi, $this->referringNpi, $this->otherReferringNpi]
+            'DELETE FROM `users` WHERE `npi` IN (?, ?, ?, ?)',
+            [$this->renderingNpi, $this->referringNpi, $this->otherReferringNpi, $this->otherRenderingNpi]
         );
         if ($this->partnerId > 0) {
             QueryUtils::sqlStatementThrowException('DELETE FROM `x12_partners` WHERE `id` = ?', [$this->partnerId]);
@@ -597,15 +601,24 @@ class ChargePosterTest extends TestCase
         $this->assertSame(self::text($this->line($sameFirst)['encounter']), self::text($this->line($sameSecond)['encounter']));
     }
 
-    public function testTheClaimNamesAJoinedVisitsReferringProviderOnItsOwnLines(): void
+    public function testTheClaimNamesAJoinedVisitsProvidersOnItsOwnLines(): void
     {
         $this->billElectronically();
-        [$first, $second] = $this->stage([$this->row(), $this->otherVisitRow()]);
+        // The second visit is read by another radiologist as well as referred by another provider.
+        QueryUtils::sqlInsert(
+            "INSERT INTO `users` (`username`, `password`, `authorized`, `active`, `fname`, `lname`, `npi`, `facility_id`)"
+            . " VALUES (?, '', 1, 1, 'Olga', 'Other', ?, ?)",
+            ['other' . strtolower($this->token), $this->otherRenderingNpi, $this->facilityId]
+        );
+        [$first, $second] = $this->stage([
+            $this->row(),
+            $this->otherVisitRow(['prov_rend_name' => 'Other, Olga', 'prov_rend_npi' => $this->otherRenderingNpi]),
+        ]);
         $this->post();
         $line = $this->line($first);
         $pid = self::int($line['pid']);
         $encounter = self::int($line['encounter']);
-        $this->assertSame($encounter, self::int($this->line($second)['encounter']));
+        $this->assertSame($encounter, self::int($this->line($second)['encounter']), 'another reader does not keep the visits apart');
 
         $own = 'NM1*DN*1*SECOND*SAM****XX*' . $this->otherReferringNpi;
         $claim = $this->claimSegments($pid, $encounter);
@@ -615,6 +628,11 @@ class ChargePosterTest extends TestCase
         $this->assertNotContains($own, $this->serviceLine($claim, $this->code), 'the first visit\'s charge has the claim\'s');
         $this->assertContains($own, $this->serviceLine($claim, $this->bareCode));
         $this->assertSame([], array_filter($claim, static fn (string $segment): bool => str_starts_with($segment, 'NM1*DK*')), 'no ordering provider on the encounter');
+
+        // Each charge keeps its own rendering provider (billing.provider_id): the one who
+        // is not the encounter's is named on the line (loop 2420A).
+        $this->assertSame(['NM1*82*1*OTHER*OLGA****XX*' . $this->otherRenderingNpi], self::renderingProviders($this->serviceLine($claim, $this->bareCode)));
+        $this->assertSame([], self::renderingProviders($this->serviceLine($claim, $this->code)));
 
         // Act 111: the encounter's referring provider is its ordering provider too. Each
         // charge then names the provider who ordered it.
@@ -689,6 +707,15 @@ class ChargePosterTest extends TestCase
             $found = $found || str_starts_with($segment, 'SV1*HC:' . $code);
         }
         $this->fail("no service line for $code");
+    }
+
+    /**
+     * @param list<string> $segments
+     * @return list<string> the rendering provider segments among them
+     */
+    private static function renderingProviders(array $segments): array
+    {
+        return array_values(array_filter($segments, static fn (string $segment): bool => str_starts_with($segment, 'NM1*82*')));
     }
 
     /**

@@ -40,7 +40,7 @@ final class EncounterReportsTest extends TestCase
         $this->assertEquals([
             new EncounterReport('A100', '2026-11-12', ['71046', 'G9500'], 'Reader, Rae', '1234567893', [
                 new ReportView('Signed', '11/12/2026 09:31', 'EXAM: Chest'),
-            ]),
+            ], 'Sender, Sue', '1987654321'),
         ], $reports);
     }
 
@@ -101,6 +101,8 @@ final class EncounterReportsTest extends TestCase
             'raw_json' => json_encode([
                 'prov_rend_name' => 'Reader, Rae',
                 'prov_rend_npi' => '1234567893',
+                'prov_ref_name' => 'Sender, Sue',
+                'prov_ref_npi' => '1987654321',
                 'report_status' => $status,
                 'report_signed' => $signed,
                 'report_text' => $text,
