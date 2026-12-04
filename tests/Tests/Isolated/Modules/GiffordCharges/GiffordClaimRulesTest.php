@@ -1,7 +1,8 @@
 <?php
 
 /**
- * Isolated tests for the Gifford 837P service location rule.
+ * Isolated tests for the Gifford 837P rules: the service location, and the referring
+ * and ordering provider of a charge from another visit than the encounter's.
  *
  * @package   OpenEMR
  * @link      https://www.open-emr.org
@@ -17,8 +18,10 @@ namespace OpenEMR\Tests\Isolated\Modules\GiffordCharges;
 require_once __DIR__ . '/autoload.php';
 
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\GiffordClaimRules;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\LineReferrers;
 use OpenEMR\Billing\Claim;
 use OpenEMR\Billing\X12\Claim837PRules;
+use OpenEMR\Billing\X12\LineProvider;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -66,7 +69,7 @@ final class GiffordClaimRulesTest extends TestCase
     #[DataProvider('serviceFacilityProvider')]
     public function serviceFacilityByPayer(int $facilityId, string $claimType, bool $expected): void
     {
-        $rules = new GiffordClaimRules($this->inner(true), self::GIFFORD_FACILITY_ID);
+        $rules = new GiffordClaimRules($this->inner(true), self::GIFFORD_FACILITY_ID, $this->referrers([]));
         $this->assertSame($expected, $rules->sendsServiceFacility($this->claim($facilityId, $claimType), true));
     }
 
@@ -74,17 +77,97 @@ final class GiffordClaimRulesTest extends TestCase
     public function commercialKeepsTheSiteRulesAnswer(): void
     {
         // When the site's rules leave 2310C out (e.g. same NPI as the billing provider), so does this.
-        $rules = new GiffordClaimRules($this->inner(false), self::GIFFORD_FACILITY_ID);
+        $rules = new GiffordClaimRules($this->inner(false), self::GIFFORD_FACILITY_ID, $this->referrers([]));
         $this->assertFalse($rules->sendsServiceFacility($this->claim(self::GIFFORD_FACILITY_ID, 'BL'), true));
     }
 
     #[Test]
     public function otherDecisionsAreTheWrappedRules(): void
     {
-        $rules = new GiffordClaimRules($this->inner(true), self::GIFFORD_FACILITY_ID);
+        $rules = new GiffordClaimRules($this->inner(true), self::GIFFORD_FACILITY_ID, $this->referrers([]));
         $claim = $this->claim(self::GIFFORD_FACILITY_ID, 'MB');
         $this->assertSame('INNER', $rules->submitterIdentifier($claim));
         $this->assertSame(['inner warning'], $rules->warnings($claim));
+    }
+
+    /**
+     * @param array<int, LineProvider> $byBillingId
+     */
+    private function referrers(array $byBillingId): LineReferrers
+    {
+        $referrers = $this->createStub(LineReferrers::class);
+        $referrers->method('ofBillingLine')->willReturnCallback(static fn (int $billingId): ?LineProvider => $byBillingId[$billingId] ?? null);
+        return $referrers;
+    }
+
+    /**
+     * A claim of two charges, billing lines 11 and 12, whose encounter names the
+     * referring provider with NPI 1111111111.
+     *
+     * @param ?string $ordererNpi the encounter's ordering provider; null for none
+     */
+    private function twoChargeClaim(int $facilityId, ?string $ordererNpi): Claim
+    {
+        $claim = $this->claim($facilityId, 'BL');
+        $claim->procs = [['id' => '11'], ['id' => '12']];
+        $claim->referrer = ['npi' => '1111111111', 'lname' => 'First'];
+        $claim->orderer = $ordererNpi === null ? false : ['npi' => $ordererNpi];
+        return $claim;
+    }
+
+    #[Test]
+    public function aChargeReferredByAnotherProviderNamesItsOwnOnItsLine(): void
+    {
+        $second = new LineProvider('Second', 'Sue', '2222222222');
+        $rules = new GiffordClaimRules($this->inner(true), self::GIFFORD_FACILITY_ID, $this->referrers([
+            11 => new LineProvider('First', 'Fay', '1111111111'),
+            12 => $second,
+        ]));
+        $claim = $this->twoChargeClaim(self::GIFFORD_FACILITY_ID, null);
+
+        $this->assertNull($rules->lineReferringProvider($claim, 0), 'the claim already names this one');
+        $this->assertSame($second, $rules->lineReferringProvider($claim, 1));
+        // No ordering provider on the encounter: none on the line either.
+        $this->assertNull($rules->lineOrderingProvider($claim, 1));
+    }
+
+    #[Test]
+    public function aChargeNotFromAGiffordFileNamesNoProviderOfItsOwn(): void
+    {
+        $rules = new GiffordClaimRules($this->inner(true), self::GIFFORD_FACILITY_ID, $this->referrers([]));
+        $claim = $this->twoChargeClaim(self::GIFFORD_FACILITY_ID, '1111111111');
+
+        $this->assertNull($rules->lineReferringProvider($claim, 0));
+        $this->assertNull($rules->lineOrderingProvider($claim, 0));
+        // A line the claim does not have.
+        $this->assertNull($rules->lineReferringProvider($claim, 5));
+    }
+
+    #[Test]
+    public function theOrderingProviderFollowsTheChargesOwnReferrerWhenTheImportSetIt(): void
+    {
+        $second = new LineProvider('Second', 'Sue', '2222222222');
+        $rules = new GiffordClaimRules($this->inner(true), self::GIFFORD_FACILITY_ID, $this->referrers([12 => $second]));
+
+        // Act 111: the import made the encounter's referring provider its ordering provider.
+        $claim = $this->twoChargeClaim(self::GIFFORD_FACILITY_ID, '1111111111');
+        $this->assertNull($rules->lineOrderingProvider($claim, 0), 'the first visit\'s charge keeps the encounter\'s');
+        $this->assertSame($second, $rules->lineOrderingProvider($claim, 1));
+
+        // An ordering provider a person chose is left on every line.
+        $claim = $this->twoChargeClaim(self::GIFFORD_FACILITY_ID, '3333333333');
+        $this->assertNull($rules->lineOrderingProvider($claim, 1));
+        $this->assertSame($second, $rules->lineReferringProvider($claim, 1));
+    }
+
+    #[Test]
+    public function anotherFacilitysClaimIsLeftToTheSiteRules(): void
+    {
+        $rules = new GiffordClaimRules($this->inner(true), self::GIFFORD_FACILITY_ID, $this->referrers([12 => new LineProvider('Second', 'Sue', '2222222222')]));
+        $claim = $this->twoChargeClaim(3, '1111111111');
+
+        $this->assertNull($rules->lineReferringProvider($claim, 1));
+        $this->assertNull($rules->lineOrderingProvider($claim, 1));
     }
 
     #[Test]

@@ -1,10 +1,18 @@
 <?php
 
 /**
- * The 837P service location for Gifford reads. A Gifford encounter's facility is
- * Gifford, where the image was done, and commercial claims send it as the service
- * location (loop 2310C, BCBSVT's guidance). Medicare and Medicaid claims leave 2310C
- * out, so the service location is the billing provider, where the radiologist reads.
+ * The 837P decisions for Gifford reads.
+ *
+ * Service location: a Gifford encounter's facility is Gifford, where the image was
+ * done, and commercial claims send it as the service location (loop 2310C, BCBSVT's
+ * guidance). Medicare and Medicaid claims leave 2310C out, so the service location is
+ * the billing provider, where the radiologist reads.
+ *
+ * Referring provider: an encounter can hold the charges of several Gifford visits of a
+ * day. A charge referred by another provider than the encounter's names its own on its
+ * service line (loop 2420F), and as its ordering provider (loop 2420E) when the import
+ * made the encounter's referring provider its ordering provider.
+ *
  * Every other decision is the wrapped rules' (the site's, e.g. the CMS ones).
  *
  * @package   OpenEMR
@@ -20,13 +28,14 @@ namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Billing;
 
 use OpenEMR\Billing\Claim;
 use OpenEMR\Billing\X12\Claim837PRules;
+use OpenEMR\Billing\X12\LineProvider;
 
 final readonly class GiffordClaimRules implements Claim837PRules
 {
     /** Claim filing indicators (SBR09) billed from where the radiologist reads: Medicare A/B, Medicaid. */
     private const READ_LOCATION_CLAIM_TYPES = ['MA', 'MB', 'MC'];
 
-    public function __construct(private Claim837PRules $inner, private int $giffordFacilityId)
+    public function __construct(private Claim837PRules $inner, private int $giffordFacilityId, private LineReferrers $referrers)
     {
     }
 
@@ -93,6 +102,52 @@ final readonly class GiffordClaimRules implements Claim837PRules
     public function sendsLineRenderingProvider(Claim $claim, int $prockey, bool $default): bool
     {
         return $this->inner->sendsLineRenderingProvider($claim, $prockey, $default);
+    }
+
+    public function lineReferringProvider(Claim $claim, int $prockey): ?LineProvider
+    {
+        return $this->ownReferrer($claim, $prockey) ?? $this->inner->lineReferringProvider($claim, $prockey);
+    }
+
+    public function lineOrderingProvider(Claim $claim, int $prockey): ?LineProvider
+    {
+        // Act 111: the import names the encounter's referring provider as its ordering
+        // provider. A charge from another visit was ordered by its own.
+        $own = $this->ownReferrer($claim, $prockey);
+        $orderer = self::npi($claim->orderer ?? null);
+        if ($own !== null && $orderer !== '' && $orderer === self::npi($claim->referrer ?? null)) {
+            return $own;
+        }
+        return $this->inner->lineOrderingProvider($claim, $prockey);
+    }
+
+    /**
+     * The charge's referring provider in Gifford's file, when it is another than the
+     * claim's.
+     */
+    private function ownReferrer(Claim $claim, int $prockey): ?LineProvider
+    {
+        if (!self::isGiffordEncounter($claim, $this->giffordFacilityId)) {
+            return null;
+        }
+        $procs = is_array($claim->procs) ? $claim->procs : [];
+        $proc = $procs[$prockey] ?? null;
+        $billingId = is_array($proc) ? ($proc['id'] ?? null) : null;
+        if (!is_numeric($billingId)) {
+            return null;
+        }
+        $referrer = $this->referrers->ofBillingLine((int) $billingId);
+        if ($referrer === null || $referrer->npi === self::npi($claim->referrer ?? null)) {
+            return null;
+        }
+        return $referrer;
+    }
+
+    /** The NPI of a users row the claim loaded; '' when it has none. */
+    private static function npi(mixed $user): string
+    {
+        $npi = is_array($user) ? ($user['npi'] ?? null) : null;
+        return is_string($npi) ? trim($npi) : '';
     }
 
     public function sendsNdc(Claim $claim, int $prockey): bool

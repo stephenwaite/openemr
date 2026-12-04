@@ -65,6 +65,26 @@ in one transaction:
   place of service (`pos_code`), the rendering provider (the active, authorized user
   with `prov_rend_npi`) and the referring provider (any user with `prov_ref_npi`, else a
   new address book entry, External Provider, with the file's name and NPI).
+- **Two visits on one day:** Gifford may register a patient twice on a day (a mammogram
+  and an ultrasound, two orders from two providers), each with its own `encounter_num`.
+  The second visit's charges go on the first visit's encounter, so the payer gets one
+  claim for the day, when all of this holds:
+  - both visits have the same place of service, the same payers and member ids, the same
+    authorization number (or none), and the same work comp flag and accident date;
+  - no charge of the encounter has been billed yet (claim generated, or marked as
+    cleared);
+  - the second visit's `prov_ref_npi` is a 10-digit NPI;
+  - the referring providers are the same, or every payer of the visit is billed
+    electronically (its insurance company has an X12 partner). A paper claim has room
+    for one referring provider.
+
+  Otherwise the visit gets its own encounter, as before. The shared encounter keeps the
+  first visit's number (`external_id`) and referring provider. A charge referred by
+  another provider names its own on the 837P (see below), and that provider is added to
+  the address book as for a new encounter. Once a visit's charges are on another visit's
+  encounter, the visit's later charges go there too, billed or not. The posting run logs
+  how many visits it joined (`visits_joined`). Encounters posted before this stay as
+  they are.
 - **Accident claims:** a new encounter gets a Misc Billing Options form when the visit is
   an accident claim: `enc_workcomp` is `Y`, or there is an `enc_accident_date`, or the
   primary payer's insurance type is workers' compensation, automobile medical or liability.
@@ -100,7 +120,10 @@ in one transaction:
   provider on its service lines. So when a charge on the prior approval list posts for a
   visit with no authorization number and a BCBSVT primary payer other than `BCBSVTADV`
   (Medicare Advantage), the encounter's referring provider becomes its Ordering Provider
-  too, unless it has one, and the 837P names it on each line (loop 2420E, `NM1*DK`). This
+  too, unless it has one, and the 837P names it on each line (loop 2420E, `NM1*DK`). On an
+  encounter shared by two visits, a charge of the other visit names its own referring
+  provider there instead, as long as the encounter's ordering provider is still its
+  referring provider (one a person chose stays on every line). This
   is whatever the place of service or the member's plan, as on the practice's claims for
   its other hospital (`npi5r037` in the cms repo). The file has no way to tell primary
   care from a specialist, so the claim names the provider either way.
@@ -156,6 +179,14 @@ radiologist reads. The check is on the payer the claim goes to, so a secondary c
 follows its own payer. Medicare Advantage plans are commercial here (their insurance
 type is commercial). The module wraps the site's claim rules (e.g. the CMS ones) and
 changes only this decision. Paper claims (box 32) are not affected.
+
+**Referring provider on the 837P.** The claim names the encounter's referring provider
+(loop 2310A). On an encounter shared by two visits of a day, a charge whose row in
+Gifford's file has another `prov_ref_npi` names that provider on its own service line
+(loop 2420F, `NM1*DN`), read from the address book by NPI, else from the file's name. A
+quality measure code added beside a charge is not in Gifford's file and carries the
+claim's. This needs the claim rules' `lineReferringProvider` and `lineOrderingProvider`
+hooks (`src/Billing/X12/Claim837PRules.php`), which the stock rules leave unused.
 
 ## NCCI edits and modifier 59
 

@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges;
 
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\GiffordClaimRules;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\PostedLineReferrers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportCciCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportDxCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportMeasuresCommand;
@@ -69,7 +70,7 @@ final readonly class Bootstrap
             static function (Claim837PRulesEvent $event) use ($globals): void {
                 $facilityId = $globals->getInt(GiffordGlobals::FACILITY_ID);
                 if (GiffordClaimRules::isGiffordEncounter($event->claim, $facilityId)) {
-                    $event->setRules(new GiffordClaimRules($event->getRules(), $facilityId));
+                    $event->setRules(new GiffordClaimRules($event->getRules(), $facilityId, new PostedLineReferrers()));
                 }
             },
             self::CLAIM_RULES_PRIORITY

@@ -26,6 +26,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\ChargeRecord;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\EncounterRecord;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\ParsedRow;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\PatientRecord;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\PolicyRecord;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PatientPayers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
@@ -38,6 +39,15 @@ use Psr\Clock\ClockInterface;
  * again, so a hold clears by itself once its cause is fixed (a payer mapped, a provider
  * or price added). Lines are posted in groups of one patient, visit and date of
  * service, each group in one transaction as one encounter.
+ *
+ * A visit shares the encounter of another visit of the patient that day when both agree
+ * in what a claim carries once (place of service, payers and member ids, authorization
+ * number, work comp, accident date), the encounter has not been billed, and the visit's
+ * referring provider is an NPI: the day's charges then go on one claim. Otherwise it gets
+ * its own encounter. The encounter keeps the first visit's number and referring provider;
+ * the 837P names another visit's referring provider on that visit's service lines
+ * (GiffordClaimRules). A paper claim cannot, so visits with different referring
+ * providers share an encounter only when every payer is billed electronically.
  *
  * A line is held when:
  * - the file's row has problems (the parser's);
@@ -244,6 +254,17 @@ final readonly class ChargePoster
 
         $pid = $this->site->findPatientByMrn($patient->mrn);
         $existing = $pid === null ? null : $this->site->findEncounter($pid, $visit->visitNumber, $dateOfService);
+        // No encounter of its own: the one its earlier lines went on, else another visit's
+        // that day that it can share, so the day's charges go on one claim.
+        $joins = false;
+        if ($pid !== null && $existing === null) {
+            $posted = $this->lines->postedVisits($patient->mrn, $dateOfService);
+            $existing = $this->followedEncounter($pid, $visit, $dateOfService, $posted);
+            if ($existing === null) {
+                $existing = $this->sharableEncounter($pid, $first, $placeOfService, $posted, array_values($companies));
+                $joins = $existing !== null;
+            }
+        }
         if ($existing !== null && $placeOfService !== null && $existing['pos_code'] !== $placeOfService) {
             $visitProblems[] = sprintf('place of service %s differs from the encounter already posted (%s)', $placeOfService, $existing['pos_code'] ?? 'none');
         }
@@ -440,7 +461,7 @@ final readonly class ChargePoster
         $latest = $pid === null ? null : $this->lines->latestPostedDate($patient->mrn);
         $newest = $latest === null || $dateOfService >= $latest;
 
-        QueryUtils::inTransaction(function () use ($ready, $first, $patient, $visit, $dateOfService, $companies, $pid, $existing, $placeOfService, $settings, $now, $result, $newest, $primaryMnemonic, $authorized): void {
+        QueryUtils::inTransaction(function () use ($ready, $first, $patient, $visit, $dateOfService, $companies, $pid, $existing, $placeOfService, $settings, $now, $result, $newest, $primaryMnemonic, $authorized, $joins): void {
             if ($pid === null) {
                 $pid = $this->site->createPatient($patient);
                 $result->patientsCreated++;
@@ -452,6 +473,12 @@ final readonly class ChargePoster
                 $this->site->ensurePolicy($pid, $policy, $companies[$policy->rank], $patient, $dateOfService);
             }
             $encounter = $existing['encounter'] ?? null;
+            if ($joins) {
+                // The claim names this visit's referring provider on its own lines (the
+                // encounter keeps the first visit's), so the address book needs the entry.
+                $this->site->referringProvider($visit->referringNpi, $visit->referringName);
+                $result->visitsJoined++;
+            }
             if ($encounter === null) {
                 $referrer = self::isNpi($visit->referringNpi)
                     ? $this->site->referringProvider($visit->referringNpi, $visit->referringName)
@@ -495,6 +522,94 @@ final readonly class ChargePoster
                 $this->site->markBilledWithoutClaim($pid, $encounter);
             }
         });
+    }
+
+    /**
+     * The encounter this visit's earlier lines went on, when it is another visit's: the
+     * rest of the visit follows them there.
+     *
+     * @param list<array{encounter: int, visit_number: string, raw: array<string, string>}> $posted the patient's posted visits that day
+     * @return ?array{encounter: int, pos_code: ?string}
+     */
+    private function followedEncounter(int $pid, EncounterRecord $visit, \DateTimeImmutable $dateOfService, array $posted): ?array
+    {
+        foreach ($posted as $other) {
+            if ($other['visit_number'] !== $visit->visitNumber) {
+                continue;
+            }
+            $encounter = $this->site->encounterOn($pid, $other['encounter'], $dateOfService);
+            if ($encounter !== null) {
+                return $encounter;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * An encounter of the patient's other visits that day this visit's charges can go on:
+     * every visit on it matches this one in what a claim carries once (place of service,
+     * payers and member ids, authorization number, work comp, accident date), and none
+     * of its charges has been billed. The referring provider may differ when every payer
+     * is billed electronically: the 837P names it on the charge's own service line, and
+     * a paper claim has room for one. A visit whose referring provider is not an NPI
+     * shares none, so it is held on its own as before.
+     *
+     * @param list<array{encounter: int, visit_number: string, raw: array<string, string>}> $posted the patient's posted visits that day
+     * @param list<int> $companies the visit's insurance companies
+     * @return ?array{encounter: int, pos_code: ?string}
+     */
+    private function sharableEncounter(int $pid, ParsedRow $first, ?string $placeOfService, array $posted, array $companies): ?array
+    {
+        $visit = self::encounterOf($first);
+        if ($placeOfService === null || !self::isNpi($visit->referringNpi)) {
+            return null;
+        }
+        $onPaper = false;
+        foreach ($companies as $companyId) {
+            $onPaper = $onPaper || !$this->site->isElectronic($companyId);
+        }
+        $rows = [];
+        foreach ($posted as $other) {
+            $rows[$other['encounter']][] = $other['raw'];
+        }
+        foreach ($rows as $encounterId => $visits) {
+            foreach ($visits as $raw) {
+                $other = $this->parser->parse(new RawRow(0, $raw));
+                if (!self::sameClaim($first, $other) || ($onPaper && $other->encounter?->referringNpi !== $visit->referringNpi)) {
+                    continue 2;
+                }
+            }
+            $encounter = $this->site->encounterOn($pid, $encounterId, self::chargeOf($first)->dateOfService);
+            if ($encounter !== null && $encounter['pos_code'] === $placeOfService && !$this->site->isBilled($pid, $encounterId)) {
+                return $encounter;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether two visits agree in everything a claim carries once.
+     */
+    private static function sameClaim(ParsedRow $a, ParsedRow $b): bool
+    {
+        if ($a->encounter === null || $b->encounter === null) {
+            return false;
+        }
+        $once = static fn (ParsedRow $row, EncounterRecord $visit): array => [
+            $visit->placeOfService,
+            PriorAuthorization::forForm($visit->authorizationNumber),
+            $visit->workersComp,
+            $visit->accidentDate?->format('Y-m-d'),
+            $row->selfPay,
+            array_map(
+                static fn (PolicyRecord $policy): array => [$policy->rank, strtoupper($policy->payerMnemonic), strtoupper($policy->memberId)],
+                $row->policies
+            ),
+        ];
+
+        return $once($a, $a->encounter) === $once($b, $b->encounter);
     }
 
     /**
