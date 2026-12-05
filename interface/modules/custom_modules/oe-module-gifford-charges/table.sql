@@ -154,3 +154,51 @@ CREATE TABLE IF NOT EXISTS `gifford_patient_payer` (
     `chosen_at` DATETIME NOT NULL,
     PRIMARY KEY (`mrn`, `mnemonic`, `member_id`)
 ) ENGINE=InnoDB;
+
+-- The coders' lists the diagnoses read from the reports are checked against and prompted
+-- with (Dx\ExamLists; Fees > Gifford Dx Lists). They started as the coders' workbook
+-- (RadiologyDiags.ods, through gifford-dx-lists.py); `bin/console gifford:dx-lists-export`
+-- writes them back out as the lists file the suggestion runs read.
+-- An exam is one Medicare coverage list: the CPT codes it is for, the diagnoses that support
+-- the exam, and the coders' notes that go to the model with a request for it.
+CREATE TABLE IF NOT EXISTS `gifford_dx_exam` (
+    `id` INT NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(64) NOT NULL COMMENT 'what the coders call the list (the workbook tab)',
+    `cpts` VARCHAR(255) NOT NULL COMMENT 'comma list of the CPT codes the list is for',
+    `updated_by` INT NULL COMMENT 'users.id',
+    `updated_at` DATETIME NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `name` (`name`)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS `gifford_dx_exam_code` (
+    `id` INT NOT NULL AUTO_INCREMENT,
+    `exam_id` INT NOT NULL COMMENT 'gifford_dx_exam.id',
+    `code` VARCHAR(8) NOT NULL COMMENT 'ICD-10-CM code without the dot; the first code of a range',
+    `code_to` VARCHAR(8) NOT NULL DEFAULT '' COMMENT 'the last code of a range, empty for a single code',
+    `conditional` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 when the list marks the code with its asterisk condition',
+    `added_by` INT NULL COMMENT 'users.id',
+    `added_at` DATETIME NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `exam_code` (`exam_id`, `code`, `code_to`)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS `gifford_dx_exam_note` (
+    `id` INT NOT NULL AUTO_INCREMENT,
+    `exam_id` INT NOT NULL COMMENT 'gifford_dx_exam.id',
+    `note` VARCHAR(500) NOT NULL COMMENT 'sent to the model with each request for the exam',
+    `added_by` INT NULL COMMENT 'users.id',
+    `added_at` DATETIME NOT NULL,
+    PRIMARY KEY (`id`),
+    KEY `exam_id` (`exam_id`)
+) ENGINE=InnoDB;
+
+-- The parts of the lists file nobody edits by hand, kept as they were loaded: VT Medicaid's
+-- cannot-be-primary and unspecified codes, and the coders' quick-pick list.
+CREATE TABLE IF NOT EXISTS `gifford_dx_list_part` (
+    `name` VARCHAR(32) NOT NULL COMMENT 'not_primary, unspecified or quick_pick',
+    `json` MEDIUMTEXT NOT NULL COMMENT 'the part as it is in the lists file',
+    `source` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'the file it was loaded from',
+    `loaded_at` DATETIME NOT NULL,
+    PRIMARY KEY (`name`)
+) ENGINE=InnoDB;

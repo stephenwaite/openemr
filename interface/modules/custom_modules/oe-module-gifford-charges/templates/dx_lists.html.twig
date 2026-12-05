@@ -1,0 +1,117 @@
+<html>
+<head>
+    <title>{{ 'Gifford Dx Lists'|xlt }}</title>
+    {{ setupHeader() }}
+</head>
+<body class="body_top">
+<div class="container-fluid">
+<h4 class="mt-2">{{ 'Gifford Dx Lists'|xlt }}</h4>
+
+{% for message in messages %}
+    <div class="alert alert-{{ message[0]|attr }}">{{ message[1]|text }}</div>
+{% endfor %}
+
+<p class="text-muted">{{ 'One list for each exam Medicare limits by diagnosis. A Medicare, Railroad Medicare or Medicare Advantage charge posts by itself only when one of its diagnoses is on the list of its exam; the notes go to the model with every report of that exam. A change here is used from the next run of the diagnosis suggestions.'|xlt }}</p>
+
+<div class="row">
+<div class="col-md-4">
+    <table class="table table-sm table-hover">
+        <thead>
+            <tr><th>{{ 'Exam'|xlt }}</th><th>{{ 'CPT'|xlt }}</th><th class="text-right">{{ 'Codes'|xlt }}</th><th class="text-right">{{ 'Ranges'|xlt }}</th><th class="text-right">{{ 'Notes'|xlt }}</th></tr>
+        </thead>
+        <tbody>
+        {% for row in exams %}
+            <tr{% if exam and exam.id == row.id %} class="table-active"{% endif %}>
+                <td><a href="?exam={{ row.id|attr_url }}" onclick="top.restoreSession()">{{ row.name|text }}</a></td>
+                <td class="small">{{ row.cpts|join(' ')|text }}</td>
+                <td class="text-right">{{ row.codes|text }}</td>
+                <td class="text-right">{{ row.ranges|text }}</td>
+                <td class="text-right">{{ row.notes|text }}</td>
+            </tr>
+        {% else %}
+            <tr><td colspan="5" class="text-muted">{{ 'No lists yet. They are loaded once from the coders\' workbook with gifford:dx-lists-import.'|xlt }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+
+    <form method="post" class="border rounded p-2" onsubmit="return top.restoreSession()">
+        {{ csrfToken('default', 'csrf_token_form') }}
+        <input type="hidden" name="form_action" value="add_exam" />
+        <div class="font-weight-bold mb-1">{{ 'Add an exam'|xlt }}</div>
+        <input type="text" name="name" class="form-control form-control-sm mb-1" maxlength="64" value="{{ entered.name|attr }}" placeholder="{{ 'Name, e.g. LD CT lung screen'|xla }}" />
+        <input type="text" name="cpts" class="form-control form-control-sm mb-1" value="{{ entered.cpts|attr }}" placeholder="{{ 'CPT codes, e.g. 71271'|xla }}" />
+        <button type="submit" class="btn btn-secondary btn-sm">{{ 'Add exam'|xlt }}</button>
+    </form>
+</div>
+
+<div class="col-md-8">
+{% if exam %}
+    <h5>{{ exam.name|text }}</h5>
+
+    <form method="post" class="form-inline mb-3" onsubmit="return top.restoreSession()">
+        {{ csrfToken('default', 'csrf_token_form') }}
+        <input type="hidden" name="form_action" value="set_cpts" />
+        <input type="hidden" name="exam" value="{{ exam.id|attr }}" />
+        <label class="mr-2">{{ 'CPT codes'|xlt }}</label>
+        <input type="text" name="cpts" class="form-control form-control-sm mr-2 flex-fill" value="{{ exam.cpts|join(' ')|attr }}" />
+        <button type="submit" class="btn btn-secondary btn-sm">{{ 'Save'|xlt }}</button>
+    </form>
+
+    <h6>{{ 'Notes for the model'|xlt }}</h6>
+    <form method="post" onsubmit="return top.restoreSession()">
+        {{ csrfToken('default', 'csrf_token_form') }}
+        <input type="hidden" name="form_action" value="remove_note" />
+        <input type="hidden" name="exam" value="{{ exam.id|attr }}" />
+        <ul class="list-unstyled">
+        {% for note in exam.notes %}
+            <li class="mb-1"><button type="submit" name="id" value="{{ note.id|attr }}" class="btn btn-outline-danger btn-sm py-0" title="{{ 'Remove this note'|xla }}">&times;</button> {{ note.note|text }}</li>
+        {% else %}
+            <li class="text-muted">{{ 'None.'|xlt }}</li>
+        {% endfor %}
+        </ul>
+    </form>
+    <form method="post" class="form-inline mb-3" onsubmit="return top.restoreSession()">
+        {{ csrfToken('default', 'csrf_token_form') }}
+        <input type="hidden" name="form_action" value="add_note" />
+        <input type="hidden" name="exam" value="{{ exam.id|attr }}" />
+        <input type="text" name="note" class="form-control form-control-sm mr-2 flex-fill" maxlength="500" value="{{ entered.note|attr }}" placeholder="{{ 'e.g. Use Z87.891 or F17.21- for a low dose CT lung screen. Do not use Z12.2 alone.'|xla }}" />
+        <button type="submit" class="btn btn-secondary btn-sm">{{ 'Add note'|xlt }}</button>
+    </form>
+
+    <h6>{{ 'Diagnoses that support the exam'|xlt }}</h6>
+    <form method="post" class="form-inline mb-2" onsubmit="return top.restoreSession()">
+        {{ csrfToken('default', 'csrf_token_form') }}
+        <input type="hidden" name="form_action" value="add_codes" />
+        <input type="hidden" name="exam" value="{{ exam.id|attr }}" />
+        <input type="text" name="codes" class="form-control form-control-sm mr-2 flex-fill" value="{{ entered.codes|attr }}" placeholder="{{ 'Codes or ranges, e.g. Z87.891 F17.210 E24.2 - E24.4'|xla }}" />
+        <label class="mr-2"><input type="checkbox" name="conditional" value="1" class="mr-1" />{{ 'with the list\'s condition (*)'|xlt }}</label>
+        <button type="submit" class="btn btn-secondary btn-sm">{{ 'Add'|xlt }}</button>
+    </form>
+
+    <form method="post" onsubmit="return top.restoreSession()">
+        {{ csrfToken('default', 'csrf_token_form') }}
+        <input type="hidden" name="form_action" value="remove_code" />
+        <input type="hidden" name="exam" value="{{ exam.id|attr }}" />
+        {% if exam.ranges %}
+            <div class="mb-2">
+            {% for range in exam.ranges %}
+                <span class="d-inline-block border rounded px-1 mr-1 mb-1"><button type="submit" name="id" value="{{ range.id|attr }}" class="btn btn-link btn-sm text-danger p-0" title="{{ 'Remove this range'|xla }}">&times;</button> {{ range.from|text }} - {{ range.to|text }}</span>
+            {% endfor %}
+            </div>
+        {% endif %}
+        <div>
+        {% for code in exam.codes %}
+            <span class="d-inline-block border rounded px-1 mr-1 mb-1"><button type="submit" name="id" value="{{ code.id|attr }}" class="btn btn-link btn-sm text-danger p-0" title="{{ 'Remove this code'|xla }}">&times;</button> {{ code.code|text }}{% if code.conditional %}*{% endif %}</span>
+        {% else %}
+            <span class="text-muted">{{ 'No codes yet.'|xlt }}</span>
+        {% endfor %}
+        </div>
+    </form>
+{% else %}
+    <p class="text-muted">{{ 'Choose an exam to see its list.'|xlt }}</p>
+{% endif %}
+</div>
+</div>
+</div>
+</body>
+</html>

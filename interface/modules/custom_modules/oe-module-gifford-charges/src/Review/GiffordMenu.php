@@ -22,6 +22,7 @@ final class GiffordMenu
     public const URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/review.php';
     public const DX_URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/dx.php';
     public const MEASURES_URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/measures.php';
+    public const DX_LISTS_URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/dx_lists.php';
     public const REPORT_URL = '/interface/modules/custom_modules/oe-module-gifford-charges/public/report.php';
 
     public function apply(MenuEvent $event): void
@@ -39,6 +40,7 @@ final class GiffordMenu
                 if ($child instanceof stdClass && ($child->menu_id ?? null) === 'bil0') {
                     $result[] = self::entry();
                     $result[] = self::dxEntry();
+                    $result[] = self::dxListsEntry();
                     $result[] = self::measuresEntry();
                     $added = true;
                 }
@@ -46,6 +48,7 @@ final class GiffordMenu
             if (!$added) {
                 $result[] = self::entry();
                 $result[] = self::dxEntry();
+                $result[] = self::dxListsEntry();
                 $result[] = self::measuresEntry();
             }
             $item->children = $result;
@@ -74,6 +77,20 @@ final class GiffordMenu
         $entry->menu_id = 'gif2';
         $entry->target = 'gifdx';
         $entry->url = self::DX_URL;
+        $entry->children = [];
+        $entry->requirement = 0;
+        $entry->acl_req = ['acct', 'bill', 'write'];
+
+        return $entry;
+    }
+
+    private static function dxListsEntry(): stdClass
+    {
+        $entry = new stdClass();
+        $entry->label = xl('Gifford Dx Lists');
+        $entry->menu_id = 'gif3';
+        $entry->target = 'gifdxl';
+        $entry->url = self::DX_LISTS_URL;
         $entry->children = [];
         $entry->requirement = 0;
         $entry->acl_req = ['acct', 'bill', 'write'];
