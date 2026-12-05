@@ -306,11 +306,23 @@ needs the module's `table.sql` run again).
   set) or removes them, and adds or removes notes. When Medicare denies a diagnosis for an
   exam under an LCD or NCD, this is where it is taken off the list, or the exam gets a
   list and a note.
-- **Use:** the suggestion runs read a file, so write it out before a run:
-  `bin/console gifford:dx-lists-export --site=<site> > gifford-dx-lists.json` prints the
-  lists file with the exam lists as they are now (nothing else goes to standard output).
-  That file is what `dx_compare.php --lists`, `gifford:dx-import --lists` and the Rutland
-  autocode (`/home/rri/gifford-dx-lists.json`) take. An edit is used from the next export.
+- **Rules:** a diagnosis can support only some of the exam's CPT codes ("only for CPT";
+  the J-K Medicare article A56787 pays C77.3, D36.0 and K40.00-K40.91 for 76882 and not 76881), and
+  an exam can require codes besides a supporting one: every one of some, at least one of
+  others (the AAA screen, 76706: Z13.6, and a tobacco code or Z84.89). A Medicare,
+  Railroad Medicare or Medicare Advantage charge that misses a rule waits for a coder on
+  Fees > Gifford Diagnoses, with what it misses. An exam marked "Medicare pays it once per
+  patient" holds a Medicare patient's second one, on another day, on Fees > Gifford
+  Charges ("once per patient:"); **Post it** posts it anyway. These replace the workbook's
+  asterisk: the import turns an asterisk whose note says the codes "are only payable for
+  CPT code NNNNN" into that limit and counts the others for a person to set.
+- **Use:** `gifford:dx-import` checks a run against the site's lists as they are (`--lists`
+  takes a file instead). The suggestion runs read a file, for the notes and the quick
+  picks: `bin/console gifford:dx-lists-export --site=<site>` prints it with the lists as
+  they are now (nothing else goes to standard output). On whiterocks
+  `sudo bash cms-2400-gifford-dx-lists.sh` writes it to `~/gifford-dx-lists.json` for
+  `dx_compare.php --lists`, and with `RRI=1` to `/home/rri/gifford-dx-lists.json` for the
+  Rutland autocode. Run it before a run.
 
 ## Measure answers from the report (Fees > Quality Measures)
 

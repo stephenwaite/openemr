@@ -35,7 +35,7 @@ $request = CurrentRequest::get();
 $authUser = SessionWrapperFactory::getInstance()->getActiveSession()->get('authUserID');
 $userId = is_numeric($authUser) ? (int) $authUser : 0;
 $messages = [];
-$entered = ['codes' => '', 'note' => '', 'name' => '', 'cpts' => ''];
+$entered = ['codes' => '', 'only' => '', 'note' => '', 'name' => '', 'cpts' => '', 'requires' => null, 'requires_one_of' => null];
 $examId = $request->query->getInt('exam');
 
 if ($request->isMethod('POST')) {
@@ -62,10 +62,22 @@ if ($request->isMethod('POST')) {
         case 'add_codes':
             $codes = $form->getString('codes');
             $invalid = (new DxRepository())->invalidCodes(ExamLists::singleCodes($codes));
-            [$added, $errors] = $lists->addCodes($examId, $codes, $form->getBoolean('conditional'), $userId, $clock->now(), $invalid);
-            $done = sprintf(xl('Added %d. Any others were on the list already.'), $added);
+            [$added, $changed, $errors] = $lists->addCodes($examId, $codes, $form->getString('only_cpts'), $userId, $clock->now(), $invalid);
+            $done = sprintf(xl('Added %d; changed the CPT codes of %d already on the list.'), $added, $changed);
             if ($errors !== []) {
                 $entered['codes'] = $codes;
+                $entered['only'] = $form->getString('only_cpts');
+            }
+            break;
+        case 'set_rules':
+            $requires = $form->getString('requires');
+            $oneOf = $form->getString('requires_one_of');
+            $invalid = (new DxRepository())->invalidCodes([...ExamLists::singleCodes($requires), ...ExamLists::singleCodes($oneOf)]);
+            $errors = $lists->setRules($examId, $requires, $oneOf, $form->getBoolean('once_per_lifetime'), $userId, $clock->now(), $invalid);
+            $done = xl('Rules saved.');
+            if ($errors !== []) {
+                $entered['requires'] = $requires;
+                $entered['requires_one_of'] = $oneOf;
             }
             break;
         case 'remove_code':

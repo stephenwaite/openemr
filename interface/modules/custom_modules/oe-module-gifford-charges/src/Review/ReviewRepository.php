@@ -144,6 +144,7 @@ final readonly class ReviewRepository
                 $this->genericPayers(self::text($row['mrn'] ?? null), self::int($row['line_number'] ?? null), $raw),
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, BcbsvtPriorApproval::PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::CCI_PAIR_PREFIX)) !== [],
+                array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::LIFETIME_PREFIX)) !== [],
             );
         }
 

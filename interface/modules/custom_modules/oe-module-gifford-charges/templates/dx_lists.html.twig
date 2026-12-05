@@ -11,13 +11,13 @@
     <div class="alert alert-{{ message[0]|attr }}">{{ message[1]|text }}</div>
 {% endfor %}
 
-<p class="text-muted">{{ 'One list for each exam Medicare limits by diagnosis. A Medicare, Railroad Medicare or Medicare Advantage charge posts by itself only when one of its diagnoses is on the list of its exam; the notes go to the model with every report of that exam. A change here is used from the next run of the diagnosis suggestions.'|xlt }}</p>
+<p class="text-muted">{{ 'One list for each exam Medicare limits by diagnosis. A Medicare, Railroad Medicare or Medicare Advantage charge posts by itself only when one of its diagnoses is on the list of its exam for its CPT code, and it has the codes the exam requires; the notes go to the model with every report of that exam. A change here is used from the next run of the diagnosis suggestions.'|xlt }}</p>
 
 <div class="row">
 <div class="col-md-4">
     <table class="table table-sm table-hover">
         <thead>
-            <tr><th>{{ 'Exam'|xlt }}</th><th>{{ 'CPT'|xlt }}</th><th class="text-right">{{ 'Codes'|xlt }}</th><th class="text-right">{{ 'Ranges'|xlt }}</th><th class="text-right">{{ 'Notes'|xlt }}</th></tr>
+            <tr><th>{{ 'Exam'|xlt }}</th><th>{{ 'CPT'|xlt }}</th><th class="text-right">{{ 'Codes'|xlt }}</th><th class="text-right">{{ 'Ranges'|xlt }}</th><th class="text-right">{{ 'Notes'|xlt }}</th><th>{{ 'Rules'|xlt }}</th></tr>
         </thead>
         <tbody>
         {% for row in exams %}
@@ -27,9 +27,10 @@
                 <td class="text-right">{{ row.codes|text }}</td>
                 <td class="text-right">{{ row.ranges|text }}</td>
                 <td class="text-right">{{ row.notes|text }}</td>
+                <td>{% if row.rules %}{{ 'yes'|xlt }}{% endif %}</td>
             </tr>
         {% else %}
-            <tr><td colspan="5" class="text-muted">{{ 'No lists yet. They are loaded once from the coders\' workbook with gifford:dx-lists-import.'|xlt }}</td></tr>
+            <tr><td colspan="6" class="text-muted">{{ 'No lists yet. They are loaded once from the coders\' workbook with gifford:dx-lists-import.'|xlt }}</td></tr>
         {% endfor %}
         </tbody>
     </table>
@@ -55,6 +56,23 @@
         <label class="mr-2">{{ 'CPT codes'|xlt }}</label>
         <input type="text" name="cpts" class="form-control form-control-sm mr-2 flex-fill" value="{{ exam.cpts|join(' ')|attr }}" />
         <button type="submit" class="btn btn-secondary btn-sm">{{ 'Save'|xlt }}</button>
+    </form>
+
+    <h6>{{ 'Rules'|xlt }}</h6>
+    <form method="post" class="mb-3" onsubmit="return top.restoreSession()">
+        {{ csrfToken('default', 'csrf_token_form') }}
+        <input type="hidden" name="form_action" value="set_rules" />
+        <input type="hidden" name="exam" value="{{ exam.id|attr }}" />
+        <div class="form-inline mb-1">
+            <label class="mr-2" for="requires">{{ 'Requires every one of'|xlt }}</label>
+            <input type="text" id="requires" name="requires" class="form-control form-control-sm flex-fill" value="{{ (entered.requires ?? exam.requires|join(' '))|attr }}" placeholder="{{ 'e.g. Z13.6'|xla }}" />
+        </div>
+        <div class="form-inline mb-1">
+            <label class="mr-2" for="requires_one_of">{{ 'Requires one of'|xlt }}</label>
+            <input type="text" id="requires_one_of" name="requires_one_of" class="form-control form-control-sm flex-fill" value="{{ (entered.requires_one_of ?? exam.requiresOneOf|join(' '))|attr }}" placeholder="{{ 'e.g. Z87.891 F17.210 Z84.89'|xla }}" />
+        </div>
+        <label class="mr-3"><input type="checkbox" name="once_per_lifetime" value="1" class="mr-1"{% if exam.oncePerLifetime %} checked{% endif %} />{{ 'Medicare pays it once per patient'|xlt }}</label>
+        <button type="submit" class="btn btn-secondary btn-sm">{{ 'Save rules'|xlt }}</button>
     </form>
 
     <h6>{{ 'Notes for the model'|xlt }}</h6>
@@ -84,7 +102,8 @@
         <input type="hidden" name="form_action" value="add_codes" />
         <input type="hidden" name="exam" value="{{ exam.id|attr }}" />
         <input type="text" name="codes" class="form-control form-control-sm mr-2 flex-fill" value="{{ entered.codes|attr }}" placeholder="{{ 'Codes or ranges, e.g. Z87.891 F17.210 E24.2 - E24.4'|xla }}" />
-        <label class="mr-2"><input type="checkbox" name="conditional" value="1" class="mr-1" />{{ 'with the list\'s condition (*)'|xlt }}</label>
+        <label class="mr-1" for="only_cpts">{{ 'only for CPT'|xlt }}</label>
+        <input type="text" id="only_cpts" name="only_cpts" class="form-control form-control-sm mr-2" size="12" value="{{ entered.only|attr }}" placeholder="{{ 'all'|xla }}" />
         <button type="submit" class="btn btn-secondary btn-sm">{{ 'Add'|xlt }}</button>
     </form>
 
@@ -95,13 +114,13 @@
         {% if exam.ranges %}
             <div class="mb-2">
             {% for range in exam.ranges %}
-                <span class="d-inline-block border rounded px-1 mr-1 mb-1"><button type="submit" name="id" value="{{ range.id|attr }}" class="btn btn-link btn-sm text-danger p-0" title="{{ 'Remove this range'|xla }}">&times;</button> {{ range.from|text }} - {{ range.to|text }}</span>
+                <span class="d-inline-block border rounded px-1 mr-1 mb-1"><button type="submit" name="id" value="{{ range.id|attr }}" class="btn btn-link btn-sm text-danger p-0" title="{{ 'Remove this range'|xla }}">&times;</button> {{ range.from|text }} - {{ range.to|text }}{% if range.only %} ({{ range.only|join(', ')|text }} {{ 'only'|xlt }}){% endif %}</span>
             {% endfor %}
             </div>
         {% endif %}
         <div>
         {% for code in exam.codes %}
-            <span class="d-inline-block border rounded px-1 mr-1 mb-1"><button type="submit" name="id" value="{{ code.id|attr }}" class="btn btn-link btn-sm text-danger p-0" title="{{ 'Remove this code'|xla }}">&times;</button> {{ code.code|text }}{% if code.conditional %}*{% endif %}</span>
+            <span class="d-inline-block border rounded px-1 mr-1 mb-1"><button type="submit" name="id" value="{{ code.id|attr }}" class="btn btn-link btn-sm text-danger p-0" title="{{ 'Remove this code'|xla }}">&times;</button> {{ code.code|text }}{% if code.only %} ({{ code.only|join(', ')|text }} {{ 'only'|xlt }}){% endif %}</span>
         {% else %}
             <span class="text-muted">{{ 'No codes yet.'|xlt }}</span>
         {% endfor %}

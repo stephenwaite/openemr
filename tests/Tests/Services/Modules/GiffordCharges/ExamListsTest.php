@@ -52,6 +52,51 @@ class ExamListsTest extends TestCase
                 'conditional' => [],
                 'notes' => [],
             ],
+            [
+                'name' => '76881-76882',
+                'cpts' => ['76881', '76882'],
+                'codes' => ['M2551', 'C773', 'K4000'],
+                'ranges' => [],
+                'conditional' => ['C773', 'K4000'],
+                'notes' => ['*C77.3 and K40.00 are only payable for CPT code 76882.'],
+            ],
+        ],
+    ];
+
+    /** The exams of FILE as the site keeps them: the asterisk turned into rules where it could be. */
+    private const EXAMS = [
+        [
+            'name' => '93880-82',
+            'cpts' => ['93880', '93882'],
+            'codes' => ['I6521', 'R0989', 'G459'],
+            'ranges' => [['E242', 'E244']],
+            'only' => [],
+            'requires' => [],
+            'requires_one_of' => [],
+            'once_per_lifetime' => false,
+            'notes' => ['Use R09.89 for carotid bruit'],
+        ],
+        [
+            'name' => 'Bone Density',
+            'cpts' => ['77080'],
+            'codes' => ['M810'],
+            'ranges' => [],
+            'only' => [],
+            'requires' => [],
+            'requires_one_of' => [],
+            'once_per_lifetime' => false,
+            'notes' => [],
+        ],
+        [
+            'name' => '76881-76882',
+            'cpts' => ['76881', '76882'],
+            'codes' => ['M2551', 'C773', 'K4000'],
+            'ranges' => [],
+            'only' => ['C773' => ['76882'], 'K4000' => ['76882']],
+            'requires' => [],
+            'requires_one_of' => [],
+            'once_per_lifetime' => false,
+            'notes' => ['*C77.3 and K40.00 are only payable for CPT code 76882.'],
         ],
     ];
 
@@ -66,7 +111,7 @@ class ExamListsTest extends TestCase
             self::fail('Composer ClassLoader not available to register module autoload prefix.');
         }
         $loader->addPsr4('Cmsvt\\OpenEMR\\Modules\\GiffordCharges\\', dirname(__DIR__, 5) . self::MODULE_DIR . '/src/');
-        if (!QueryUtils::existsTable('gifford_dx_list_part')) {
+        if (!QueryUtils::existsTable('gifford_dx_list_part') || QueryUtils::fetchRecords("SHOW COLUMNS FROM `gifford_dx_exam` LIKE 'requires'") === []) {
             $install = new SQLUpgradeService();
             $install->setRenderOutputToScreen(false);
             $install->setThrowExceptionOnError(true);
@@ -93,20 +138,30 @@ class ExamListsTest extends TestCase
 
         $loaded = $this->lists->import(self::FILE, false, 'gifford-dx-lists.json', 7, self::now());
 
-        $this->assertSame(['exams' => 2, 'codes' => 5, 'notes' => 1, 'parts' => ['not_primary', 'unspecified', 'quick_pick'], 'kept' => false], $loaded);
+        // The asterisk on 93880-82 says nothing a rule can be made of: counted, for a person.
+        $this->assertSame(['exams' => 3, 'codes' => 8, 'notes' => 2, 'parts' => ['not_primary', 'unspecified', 'quick_pick'], 'kept' => false, 'unconverted' => 1], $loaded);
         $out = $this->lists->export(self::now());
         $this->assertIsArray($out);
-        foreach (['not_primary', 'unspecified', 'quick_pick', 'exams'] as $part) {
+        foreach (['not_primary', 'unspecified', 'quick_pick'] as $part) {
             $this->assertSame(self::FILE[$part], $out[$part], $part);
         }
+        $this->assertSame(self::EXAMS, $out['exams']);
         $this->assertSame('2026-12-05', $out['made']);
+
+        // The file written out loads back as it is, rules and all.
+        $exam = $this->examId('76881-76882');
+        $this->assertSame([], $this->lists->setRules($exam, 'M25.51', 'C77.3 K40.00', true, 7, self::now()));
+        $before = $this->lists->export(self::now());
+        $this->assertIsArray($before);
+        $this->assertSame(0, $this->lists->import($before, true, 'out.json', 7, self::now())['unconverted']);
+        $this->assertSame($before, $this->lists->export(self::now()));
     }
 
     public function testALaterLoadLeavesTheExamsUnlessToldToReplaceThem(): void
     {
         $this->lists->import(self::FILE, false, 'first.json', 7, self::now());
         $examId = $this->examId('Bone Density');
-        $this->assertSame([1, []], $this->lists->addCodes($examId, 'M81.8', false, 7, self::now()));
+        $this->assertSame([1, 0, []], $this->lists->addCodes($examId, 'M81.8', '', 7, self::now()));
 
         // A new Medicaid list comes in: the exams, with the coder's edit, stay.
         $newer = ['not_primary' => ['Z0000'], 'exams' => []] + self::FILE;
@@ -123,37 +178,42 @@ class ExamListsTest extends TestCase
         $this->assertFalse($loaded['kept']);
         $out = $this->lists->export(self::now());
         $this->assertIsArray($out);
-        $this->assertSame(self::FILE['exams'], $out['exams']);
+        $this->assertSame(self::EXAMS, $out['exams']);
     }
 
     public function testCodesAndRangesAreAddedAndRemoved(): void
     {
-        [$examId, $errors] = $this->lists->addExam('LD CT lung screen', '71271', 7, self::now());
+        [$examId, $errors] = $this->lists->addExam('Extremity US', '76881 76882', 7, self::now());
         $this->assertSame([], $errors);
         $this->assertIsInt($examId);
 
-        $this->assertSame([4, []], $this->lists->addCodes($examId, 'z87.891, F17210  f17.211; E24.2 - E24.4', false, 7, self::now()));
-        $this->assertSame([1, []], $this->lists->addCodes($examId, 'Z87.891 F17.213 E24.2-E24.4', true, 7, self::now()), 'those on the list already are not added twice');
+        $this->assertSame([4, 0, []], $this->lists->addCodes($examId, 'z87.891, F17210  f17.211; E24.2 - E24.4', '', 7, self::now()));
+        // Entered again with CPT codes, those already on the list take them; all of the
+        // exam's codes is no limit.
+        $this->assertSame([1, 2, []], $this->lists->addCodes($examId, 'Z87.891 F17.213 E24.2-E24.4', '76882', 7, self::now()));
+        $this->assertSame([0, 0, []], $this->lists->addCodes($examId, 'F17.210', '76881, 76882', 7, self::now()));
 
         $exam = $this->lists->exam($examId);
         $this->assertNotNull($exam);
         $this->assertSame(
-            [['Z87.891', false], ['F17.210', false], ['F17.211', false], ['F17.213', true]],
-            array_map(static fn (array $c): array => [$c['code'], $c['conditional']], $exam['codes'])
+            [['Z87.891', ['76882']], ['F17.210', []], ['F17.211', []], ['F17.213', ['76882']]],
+            array_map(static fn (array $c): array => [$c['code'], $c['only']], $exam['codes'])
         );
-        $this->assertSame([['E24.2', 'E24.4']], array_map(static fn (array $r): array => [$r['from'], $r['to']], $exam['ranges']));
+        $this->assertSame([['E24.2', 'E24.4', ['76882']]], array_map(static fn (array $r): array => [$r['from'], $r['to'], $r['only']], $exam['ranges']));
+        $this->assertSame([0, 1, []], $this->lists->addCodes($examId, 'Z87.891', '', 7, self::now()), 'entered with no CPT codes, the limit is cleared');
 
         // Nothing is added when any of it is wrong.
         $this->assertSame(
-            [0, ['12345 is not an ICD-10 code or a range of two', 'E24.4-E24.2: the range runs backwards']],
-            $this->lists->addCodes($examId, 'F17.218 12345 E24.4 - E24.2', false, 7, self::now())
+            [0, 0, ['12345 is not an ICD-10 code or a range of two', 'E24.4-E24.2: the range runs backwards']],
+            $this->lists->addCodes($examId, 'F17.218 12345 E24.4 - E24.2', '', 7, self::now())
         );
         $this->assertSame(
-            [0, ['F17.21 is not a code valid for billing']],
-            $this->lists->addCodes($examId, 'F17.21 F17.219', false, 7, self::now(), ['F17.21'])
+            [0, 0, ['F17.21 is not a code valid for billing']],
+            $this->lists->addCodes($examId, 'F17.21 F17.219', '', 7, self::now(), ['F17.21'])
         );
-        $this->assertSame([0, ['enter a diagnosis code']], $this->lists->addCodes($examId, '  ', false, 7, self::now()));
-        $this->assertSame([0, ['that exam is not on file']], $this->lists->addCodes($examId + 1000, 'F17.219', false, 7, self::now()));
+        $this->assertSame([0, 0, ['71271 is not a CPT code of this exam']], $this->lists->addCodes($examId, 'F17.219', '71271', 7, self::now()));
+        $this->assertSame([0, 0, ['enter a diagnosis code']], $this->lists->addCodes($examId, '  ', '', 7, self::now()));
+        $this->assertSame([0, 0, ['that exam is not on file']], $this->lists->addCodes($examId + 1000, 'F17.219', '', 7, self::now()));
         $this->assertSame(['F17.21', 'F17.219'], ExamLists::singleCodes('f1721 F17.219 E24.2 - E24.4'));
         $this->assertCount(4, $this->lists->exam($examId)['codes'] ?? []);
 
@@ -166,7 +226,7 @@ class ExamListsTest extends TestCase
         $this->assertNotNull($exam);
         $this->assertSame(['Z87.891', 'F17.211', 'F17.213'], array_column($exam['codes'], 'code'));
         $this->assertSame([], $exam['ranges']);
-        $this->assertSame([['id' => $examId, 'name' => 'LD CT lung screen', 'cpts' => ['71271'], 'codes' => 3, 'ranges' => 0, 'notes' => 0]], $this->lists->exams());
+        $this->assertSame([['id' => $examId, 'name' => 'Extremity US', 'cpts' => ['76881', '76882'], 'codes' => 3, 'ranges' => 0, 'notes' => 0, 'rules' => true]], $this->lists->exams());
     }
 
     public function testNotesAreAddedAndRemoved(): void
@@ -209,7 +269,7 @@ class ExamListsTest extends TestCase
         $this->lists->import(self::FILE, false, 'gifford-dx-lists.json', 7, self::now());
         [$examId] = $this->lists->addExam('LD CT lung screen', '71271', 7, self::now());
         $this->assertIsInt($examId);
-        $this->lists->addCodes($examId, 'Z87.891 F17.210 - F17.219', false, 7, self::now());
+        $this->lists->addCodes($examId, 'Z87.891 F17.210 - F17.219', '', 7, self::now());
         $this->lists->addNote($examId, 'Use Z87.891 or F17.21- for a low dose CT lung screen.', 7, self::now());
 
         $out = $this->lists->export(self::now());
@@ -222,9 +282,49 @@ class ExamListsTest extends TestCase
         $this->assertTrue($check->supportsExam(['93882'], ['E24.3']), 'the lists loaded from the file still check');
         $this->assertNull($check->supportsExam(['70450'], ['R51.9']), 'an exam with no list is not checked');
         $this->assertSame(
-            ['name' => 'LD CT lung screen', 'cpts' => ['71271'], 'codes' => ['Z87891'], 'ranges' => [['F17210', 'F17219']], 'conditional' => [], 'notes' => ['Use Z87.891 or F17.21- for a low dose CT lung screen.']],
+            [
+                'name' => 'LD CT lung screen', 'cpts' => ['71271'], 'codes' => ['Z87891'], 'ranges' => [['F17210', 'F17219']], 'only' => [],
+                'requires' => [], 'requires_one_of' => [], 'once_per_lifetime' => false, 'notes' => ['Use Z87.891 or F17.21- for a low dose CT lung screen.'],
+            ],
             self::exam($out, 'LD CT lung screen')
         );
+        $this->assertSame([false, true], [$check->supportsExam(['76881'], ['C77.3']), $check->supportsExam(['76882'], ['C77.3'])]);
+        $this->assertSame('no code on the Medicare list for 76881: C77.3 (76882 only)', $check->examProblem(['76881'], ['C77.3']));
+        $this->assertNull($check->examProblem(['76881'], ['C77.3', 'M25.51']), 'another code supports 76881');
+    }
+
+    public function testAnExamCanRequireCodesAndBePaidOncePerPatient(): void
+    {
+        // The AAA screen: Z13.6, and either tobacco use or the family history.
+        [$aaa] = $this->lists->addExam('AAA screen', '76706', 7, self::now());
+        $this->assertIsInt($aaa);
+        $this->lists->addCodes($aaa, 'Z13.6 Z84.89 Z87.891 F17.210', '', 7, self::now());
+        $this->assertSame([], $this->lists->setRules($aaa, 'z13.6', 'Z87.891, F17.210 Z84.89', true, 7, self::now()));
+
+        $exam = $this->lists->exam($aaa);
+        $this->assertNotNull($exam);
+        $this->assertSame([['Z13.6'], ['Z87.891', 'F17.210', 'Z84.89'], true], [$exam['requires'], $exam['requiresOneOf'], $exam['oncePerLifetime']]);
+        $this->assertSame([['name' => 'AAA screen', 'cpts' => ['76706']]], $this->lists->oncePerLifetime());
+
+        $this->lists->import(['not_primary' => [], 'unspecified' => [], 'quick_pick' => [], 'exams' => []], false, 'parts.json', 7, self::now());
+        $out = $this->lists->export(self::now());
+        $this->assertIsArray($out);
+        $check = DxLists::fromArray($out);
+        $this->assertNull($check->examProblem(['76706'], ['Z13.6', 'Z87.891']));
+        $this->assertNull($check->examProblem(['76706'], ['Z84.89', 'Z13.6']));
+        $this->assertSame('the Medicare list for 76706 requires Z13.6', $check->examProblem(['76706'], ['Z87.891']));
+        $this->assertSame('the Medicare list for 76706 requires one of Z87.891, F17.210, Z84.89', $check->examProblem(['76706'], ['Z13.6']));
+        $this->assertFalse($check->supportsExam(['76706'], ['Z13.6']));
+
+        // What is wrong is not saved; empty lists clear the rules.
+        $this->assertSame(
+            ['a required code is a single code, not a range', 'Z13.60 is not a code valid for billing'],
+            $this->lists->setRules($aaa, 'Z13.60', 'F17.210 - F17.219', false, 7, self::now(), ['Z13.60'])
+        );
+        $this->assertSame(['that exam is not on file'], $this->lists->setRules($aaa + 1000, '', '', false, 7, self::now()));
+        $this->assertSame([], $this->lists->setRules($aaa, ' ', '', false, 7, self::now()));
+        $this->assertSame([[], [], false], [$this->lists->exam($aaa)['requires'] ?? null, $this->lists->exam($aaa)['requiresOneOf'] ?? null, $this->lists->exam($aaa)['oncePerLifetime'] ?? null]);
+        $this->assertSame([], $this->lists->oncePerLifetime());
     }
 
     private function examId(string $name): int

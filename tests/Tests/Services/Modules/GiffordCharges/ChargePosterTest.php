@@ -19,6 +19,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\PostedLineReferrers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxDecision;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRule;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\ExamLists;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\PendingDx;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\Measure;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\MeasureRepository;
@@ -108,6 +109,8 @@ class ChargePosterTest extends TestCase
         if (
             !QueryUtils::existsTable('gifford_patient_payer')
             || QueryUtils::fetchRecords("SHOW COLUMNS FROM `gifford_charge_line` LIKE 'unique_id'") === []
+            || !QueryUtils::existsTable('gifford_dx_exam')
+            || QueryUtils::fetchRecords("SHOW COLUMNS FROM `gifford_dx_exam` LIKE 'requires'") === []
         ) {
             $install = new SQLUpgradeService();
             $install->setRenderOutputToScreen(false);
@@ -199,6 +202,13 @@ class ChargePosterTest extends TestCase
         }
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_payer_map` WHERE `mnemonic` LIKE ?', ['%' . $this->token]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_patient_payer` WHERE `member_id` LIKE ?', ['%' . $this->token]);
+        if (QueryUtils::existsTable('gifford_dx_exam')) {
+            $examIds = QueryUtils::fetchTableColumn('SELECT `id` FROM `gifford_dx_exam` WHERE `name` LIKE ?', 'id', ['%' . $this->token]);
+            foreach ($examIds as $examId) {
+                QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_dx_exam_code` WHERE `exam_id` = ?', [$examId]);
+                QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_dx_exam` WHERE `id` = ?', [$examId]);
+            }
+        }
         QueryUtils::sqlStatementThrowException('DELETE FROM `facility` WHERE `id` = ?', [$this->facilityId]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `icd10_dx_order_code` WHERE `short_desc` = ?', ['Test ' . $this->token]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_cci_edit` WHERE `column1` IN (?, ?)', [$this->code, $this->bareCode]);
@@ -694,6 +704,43 @@ class ChargePosterTest extends TestCase
         $this->assertSame('posted', $this->line($late)['status']);
         $this->assertSame($line['encounter'], $this->line($late)['encounter']);
         $this->assertSame((string) $this->companyId, $primary($late));
+    }
+
+    public function testAMedicarePatientsSecondExamOfAKindPaidOncePerPatientWaitsForAPerson(): void
+    {
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 2 WHERE `id` = ?', [$this->companyId]);
+        $lists = new ExamLists();
+        [$examId] = $lists->addExam('Once ' . $this->token, $this->bareCode, 7, new \DateTimeImmutable(self::NOW));
+        $this->assertIsInt($examId);
+        $this->assertSame([], $lists->setRules($examId, '', '', true, 7, new \DateTimeImmutable(self::NOW)));
+        $otherDay = static fn (string $visit, string $day, string $accession): array => [
+            'encounter_num' => $visit, 'chg_dos' => $day, 'enc_admit_date' => $day, 'chg_accession' => $accession,
+        ];
+
+        [$first] = $this->stage([$this->row(['chg_cpt' => $this->bareCode, 'chg_accession' => 'F' . $this->token])]);
+        $this->assertSame(1, $this->post()->posted, 'the first one posts');
+
+        [$second] = $this->stage([$this->row(['chg_cpt' => $this->bareCode] + $otherDay('GH-9' . $this->token, '08/27/2026', 'S' . $this->token))]);
+        $this->assertSame(0, $this->post()->posted);
+        $this->assertSame('held', $this->line($second)['status']);
+        $this->assertSame(
+            ['once per patient: Medicare pays one ' . $this->bareCode . ' (Once ' . $this->token . ') per patient, and this patient has '
+                . $this->bareCode . ' on 2026-08-20; post it anyway, or skip it'],
+            $this->problems($second)
+        );
+        $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
+        $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $second));
+        $this->assertTrue($held[0]->lifetime, 'the review page offers Post it');
+
+        $this->assertTrue($review->release($second, new \DateTimeImmutable(self::NOW)));
+        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame('posted', $this->line($first)['status']);
+
+        // Not Medicare: nobody is asked.
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 17 WHERE `id` = ?', [$this->companyId]);
+        [$third] = $this->stage([$this->row(['chg_cpt' => $this->bareCode] + $otherDay('GH-8' . $this->token, '08/29/2026', 'T' . $this->token))]);
+        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame('posted', $this->line($third)['status']);
     }
 
     public function testTheClaimNamesAJoinedVisitsProvidersOnItsOwnLines(): void

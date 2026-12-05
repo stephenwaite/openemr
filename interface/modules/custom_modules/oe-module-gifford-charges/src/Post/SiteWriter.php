@@ -355,6 +355,32 @@ final class SiteWriter
     }
 
     /**
+     * The patient's earliest active charge with one of these codes on a day other than this
+     * one: its code and date of service; null when there is none.
+     *
+     * @param list<string> $codes
+     * @return ?array{code: string, date: string}
+     */
+    public function chargeOnAnotherDay(int $pid, array $codes, \DateTimeImmutable $dateOfService): ?array
+    {
+        if ($codes === []) {
+            return null;
+        }
+        $row = QueryUtils::querySingleRow(
+            'SELECT UPPER(b.`code`) AS `code`, DATE(e.`date`) AS `dos` FROM `billing` AS b'
+            . ' JOIN `form_encounter` AS e ON e.`pid` = b.`pid` AND e.`encounter` = b.`encounter`'
+            . ' WHERE b.`pid` = ? AND b.`activity` = 1 AND UPPER(b.`code`) IN (' . implode(', ', array_fill(0, count($codes), '?')) . ')'
+            . ' AND DATE(e.`date`) <> ? ORDER BY e.`date`, b.`id` LIMIT 1',
+            [$pid, ...array_map(strtoupper(...), $codes), $dateOfService->format('Y-m-d')]
+        );
+        if (!is_array($row) || !is_string($row['code'] ?? null) || !is_string($row['dos'] ?? null)) {
+            return null;
+        }
+
+        return ['code' => $row['code'], 'date' => $row['dos']];
+    }
+
+    /**
      * The insurance company's payer ID ('' when it has none).
      */
     public function payerId(int $insuranceCompanyId): string
