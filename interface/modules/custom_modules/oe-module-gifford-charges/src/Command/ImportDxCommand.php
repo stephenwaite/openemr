@@ -18,6 +18,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxLists;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRule;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxSource;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\ExamLists;
 use OpenEMR\BC\ServiceContainer;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -38,10 +39,10 @@ final class ImportDxCommand extends Command
         $this
             ->setName('gifford:dx-import')
             ->setDescription('Load the diagnoses suggested from the reports (a dx_compare.php run) for the coders to confirm')
-            ->addUsage('--site=2400 --run=/tmp/gifford-dx-run-20261116-021220.json --lists=/tmp/gifford-dx-lists.json --dry-run')
+            ->addUsage('--site=2400 --run=/tmp/gifford-dx-run-20261116-021220.json --dry-run')
             ->addOption('site', null, InputOption::VALUE_REQUIRED, 'Name of site', 'default')
             ->addOption('run', null, InputOption::VALUE_REQUIRED, 'Path of the run file (.json), as the container sees it; its .results.jsonl is beside it')
-            ->addOption('lists', null, InputOption::VALUE_REQUIRED, 'Path of the coders\' workbook lists (gifford-dx-lists.json)')
+            ->addOption('lists', null, InputOption::VALUE_REQUIRED, "Path of a lists file (gifford-dx-lists.json) to check with instead of the site's lists on Fees > Gifford Dx Lists")
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'Read the files and report without writing anything');
     }
 
@@ -49,8 +50,8 @@ final class ImportDxCommand extends Command
     {
         $runPath = $input->getOption('run');
         $listsPath = $input->getOption('lists');
-        if (!is_string($runPath) || !is_string($listsPath) || !str_ends_with($runPath, '.json')) {
-            $output->writeln('<error>--run must name the run file (.json) and --lists the workbook lists.</error>');
+        if (!is_string($runPath) || !str_ends_with($runPath, '.json')) {
+            $output->writeln('<error>--run must name the run file (.json).</error>');
             return Command::INVALID;
         }
         $resultsPath = substr($runPath, 0, -5) . '.results.jsonl';
@@ -59,11 +60,21 @@ final class ImportDxCommand extends Command
             $output->writeln('<error>The run file or its .results.jsonl could not be read.</error>');
             return Command::FAILURE;
         }
-        try {
-            $lists = DxLists::fromFile($listsPath);
-        } catch (\InvalidArgumentException) {
-            $output->writeln('<error>--lists is not a lists file from gifford-dx-lists.py.</error>');
-            return Command::FAILURE;
+        if (is_string($listsPath)) {
+            try {
+                $lists = DxLists::fromFile($listsPath);
+            } catch (\InvalidArgumentException) {
+                $output->writeln('<error>--lists is not a lists file from gifford-dx-lists.py.</error>');
+                return Command::FAILURE;
+            }
+        } else {
+            // The site's lists, as the coders keep them on Fees > Gifford Dx Lists.
+            $siteLists = (new ExamLists())->export(ServiceContainer::getClock()->now());
+            if ($siteLists === null) {
+                $output->writeln("<error>The site's lists were never loaded (gifford:dx-lists-import): load them, or give --lists.</error>");
+                return Command::FAILURE;
+            }
+            $lists = DxLists::fromArray($siteLists);
         }
         $dryRun = $input->getOption('dry-run') === true;
 

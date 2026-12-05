@@ -32,6 +32,7 @@ final readonly class HeldLine
      *        payer that still need a person to choose the patient's insurance company
      * @param bool $priorApproval held for want of BCBSVT's authorization number, which a person can release to post without one
      * @param bool $cciPair held as the column 2 code of an NCCI pair that allows a modifier, which a person can release to post with 59
+     * @param bool $lifetime held as a second exam Medicare pays once per patient, which a person can release to post anyway
      */
     public function __construct(
         public int $id,
@@ -58,6 +59,7 @@ final readonly class HeldLine
         public array $genericPayers = [],
         public bool $priorApproval = false,
         public bool $cciPair = false,
+        public bool $lifetime = false,
     ) {
     }
 }

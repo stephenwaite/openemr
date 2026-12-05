@@ -196,8 +196,9 @@ final class DxRule
         if ($payerClass === self::MEDICAID && $lists->unspecified($first)) {
             $why[] = 'first code is unspecified (Medicaid primary)';
         }
-        if (in_array($payerClass, [self::MEDICARE, self::MEDICARE_ADVANTAGE], true) && $lists->supportsExam($cpts, $codes) === false) {
-            $why[] = 'no code on the Medicare list for the exam';
+        $examProblem = in_array($payerClass, [self::MEDICARE, self::MEDICARE_ADVANTAGE], true) ? $lists->examProblem($cpts, $codes) : null;
+        if ($examProblem !== null) {
+            $why[] = $examProblem;
         }
 
         return $why;

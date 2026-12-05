@@ -65,6 +65,12 @@ final class DxListsImportCommand extends Command
         $output->writeln($result['kept']
             ? 'The Medicare exam lists on file were left as they are (--replace-exams replaces them).'
             : sprintf('Medicare exam lists: %d exams, %d codes and ranges, %d notes.', $result['exams'], $result['codes'], $result['notes']));
+        if ($result['unconverted'] > 0) {
+            $output->writeln(sprintf(
+                "%d codes the workbook marks with an asterisk have no rule made from it: set it on Fees > Gifford Dx Lists (the exam's note says what the asterisk means).",
+                $result['unconverted']
+            ));
+        }
 
         return Command::SUCCESS;
     }

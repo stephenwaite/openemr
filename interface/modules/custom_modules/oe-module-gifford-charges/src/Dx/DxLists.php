@@ -24,7 +24,7 @@ final readonly class DxLists
     /**
      * @param array<string, true> $notPrimary
      * @param array<string, true> $unspecified
-     * @param array<string, array{codes: array<string, true>, ranges: list<array{string, string}>}> $exams by CPT code
+     * @param array<string, array{name: string, codes: array<string, true>, ranges: list<array{string, string}>, only: array<string, list<string>>, requires: list<string>, oneOf: list<string>}> $exams by CPT code
      */
     private function __construct(
         private array $notPrimary,
@@ -72,7 +72,20 @@ final readonly class DxLists
                     $ranges[] = [$range[0], $range[1]];
                 }
             }
-            $entry = ['codes' => $set($exam['codes'] ?? null), 'ranges' => $ranges];
+            $only = [];
+            foreach (is_array($exam['only'] ?? null) ? $exam['only'] : [] as $key => $limit) {
+                if (is_array($limit)) {
+                    $only[(string) $key] = array_values(array_map(static fn (mixed $c): string => is_string($c) || is_int($c) ? (string) $c : '', $limit));
+                }
+            }
+            $entry = [
+                'name' => is_string($exam['name'] ?? null) ? $exam['name'] : '',
+                'codes' => $set($exam['codes'] ?? null),
+                'ranges' => $ranges,
+                'only' => $only,
+                'requires' => array_keys($set($exam['requires'] ?? null)),
+                'oneOf' => array_keys($set($exam['requires_one_of'] ?? null)),
+            ];
             foreach (is_array($exam['cpts'] ?? null) ? $exam['cpts'] : [] as $cpt) {
                 if (is_string($cpt) || is_int($cpt)) {
                     $exams['c' . $cpt] ??= $entry;
@@ -94,34 +107,93 @@ final readonly class DxLists
     }
 
     /**
-     * Whether any of the codes is on the Medicare list of the first of these exams the
-     * workbook covers; null when it covers none of them. A range "E24.2 - E24.4" takes
-     * every code from the first through any code under the last.
+     * Whether the codes meet the Medicare list of the first of these exams it has: null when
+     * it has none of them.
      *
      * @param list<string> $cpts
      * @param list<string> $codes
      */
     public function supportsExam(array $cpts, array $codes): ?bool
     {
-        foreach ($cpts as $cpt) {
-            $exam = $this->exams['c' . $cpt] ?? null;
-            if ($exam === null) {
+        $problem = $this->examProblem($cpts, $codes);
+
+        return $problem === null ? ($this->examFor($cpts) === null ? null : true) : false;
+    }
+
+    /**
+     * What the codes lack for the Medicare list of the first of these exams it has; null
+     * when nothing, or when it has none of them. A code supports the exam when it is on the
+     * list (a range "E24.2 - E24.4" takes every code from the first through any code under
+     * the last) for the charge's CPT code: a code can be limited to some of the exam's CPT
+     * codes. The charge also needs every code the exam requires, and one of those it
+     * requires one of.
+     *
+     * @param list<string> $cpts
+     * @param list<string> $codes
+     */
+    public function examProblem(array $cpts, array $codes): ?string
+    {
+        $found = $this->examFor($cpts);
+        if ($found === null) {
+            return null;
+        }
+        [$cpt, $exam] = $found;
+        $plain = array_map(static fn (string $c): string => str_replace('.', '', $c), $codes);
+        $listed = false;
+        $limited = [];
+        foreach ($plain as $c) {
+            $key = isset($exam['codes'][$c]) ? $c : null;
+            foreach ($exam['ranges'] as [$low, $high]) {
+                if ($key === null && strcmp($low, $c) <= 0 && (strcmp($c, $high) <= 0 || str_starts_with($c, $high))) {
+                    $key = $low . '-' . $high;
+                }
+            }
+            if ($key === null) {
                 continue;
             }
-            foreach ($codes as $code) {
-                $c = str_replace('.', '', $code);
-                if (isset($exam['codes'][$c])) {
-                    return true;
-                }
-                foreach ($exam['ranges'] as [$low, $high]) {
-                    if (strcmp($low, $c) <= 0 && (strcmp($c, $high) <= 0 || str_starts_with($c, $high))) {
-                        return true;
-                    }
-                }
+            $only = $exam['only'][$key] ?? [];
+            if ($only === [] || in_array($cpt, $only, true)) {
+                $listed = true;
+            } else {
+                $limited[] = self::dotted($c) . ' (' . implode(', ', $only) . ' only)';
             }
-            return false;
+        }
+        if (!$listed) {
+            return $limited === []
+                ? 'no code on the Medicare list for the exam'
+                : sprintf('no code on the Medicare list for %s: %s', $cpt, implode(', ', $limited));
+        }
+        $missing = array_values(array_diff($exam['requires'], $plain));
+        if ($missing !== []) {
+            return sprintf('the Medicare list for %s requires %s', $cpt, implode(', ', array_map(self::dotted(...), $missing)));
+        }
+        if ($exam['oneOf'] !== [] && array_intersect($exam['oneOf'], $plain) === []) {
+            return sprintf('the Medicare list for %s requires one of %s', $cpt, implode(', ', array_map(self::dotted(...), $exam['oneOf'])));
         }
 
         return null;
+    }
+
+    /**
+     * The first of these CPT codes that has an exam, with the exam.
+     *
+     * @param list<string> $cpts
+     * @return ?array{string, array{name: string, codes: array<string, true>, ranges: list<array{string, string}>, only: array<string, list<string>>, requires: list<string>, oneOf: list<string>}}
+     */
+    private function examFor(array $cpts): ?array
+    {
+        foreach ($cpts as $cpt) {
+            $exam = $this->exams['c' . $cpt] ?? null;
+            if ($exam !== null) {
+                return [(string) $cpt, $exam];
+            }
+        }
+
+        return null;
+    }
+
+    private static function dotted(string $plain): string
+    {
+        return strlen($plain) <= 3 ? $plain : substr($plain, 0, 3) . '.' . substr($plain, 3);
     }
 }

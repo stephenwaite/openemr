@@ -18,6 +18,7 @@ namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Post;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Cci\CciEdits;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Cci\CciIndicator;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRepository;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\ExamLists;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\Measure;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\MeasureAnswers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\MeasureRepository;
@@ -63,6 +64,8 @@ use Psr\Clock\ClockInterface;
  *   is not a 10-digit NPI): the claim would go out without the ordering provider, which
  *   Medicare requires on a diagnostic exam. Until a person releases it, to post without one
  *   and add the provider on the encounter, or skips it;
+ * - its primary payer is Medicare, its exam is one Medicare pays once per patient (Fees >
+ *   Gifford Dx Lists) and the patient already has one on another day;
  * - its payer is VA Community Care, the visit has no authorization number and no insurance
  *   company has the payer ID such a visit is billed to (VaCommunityCare);
  * - its primary payer is a BCBSVT plan, its code is on BCBSVT's prior approval list for an
@@ -110,6 +113,12 @@ final readonly class ChargePoster
      */
     public const CCI_PAIR_PREFIX = 'NCCI pair:';
 
+    /**
+     * The start of the problem a Medicare patient's second exam of a kind Medicare pays once
+     * per patient (Fees > Gifford Dx Lists) is held with.
+     */
+    public const LIFETIME_PREFIX = 'once per patient:';
+
     /** The start of the problem a missing referring provider holds a line with. */
     public const REFERRER_PREFIX = 'no referring provider:';
 
@@ -150,6 +159,7 @@ final readonly class ChargePoster
         private ?DxRepository $dx = null,
         private ?HoldCodes $holdCodes = null,
         private PatientPayers $patientPayers = new PatientPayers(),
+        private ExamLists $examLists = new ExamLists(),
     ) {
     }
 
@@ -307,6 +317,7 @@ final readonly class ChargePoster
             }
         }
         $authorized = $pid !== null && $existing !== null && $this->site->hasPriorAuthorization($pid, $existing['encounter']);
+        $lifetime = null;
         $ready = [];
         foreach ($group as ['line' => $line, 'parsed' => $parsed]) {
             $charge = self::chargeOf($parsed);
@@ -380,6 +391,28 @@ final readonly class ChargePoster
             }
             if ($this->holdCodes?->holds($charge->code) === true) {
                 $problems[] = HoldCodes::problem($charge->codeType, $charge->code);
+            }
+            // An exam Medicare pays once per patient (the AAA screen): an earlier one on
+            // another day is a person's to look at.
+            if (!$line->released && $medicare && $pid !== null) {
+                $lifetime ??= $this->examLists->oncePerLifetime();
+                foreach ($lifetime as $exam) {
+                    if (!in_array(strtoupper($charge->code), $exam['cpts'], true)) {
+                        continue;
+                    }
+                    $earlier = $this->site->chargeOnAnotherDay($pid, $exam['cpts'], $charge->dateOfService);
+                    if ($earlier !== null) {
+                        $problems[] = sprintf(
+                            '%s Medicare pays one %s (%s) per patient, and this patient has %s on %s; post it anyway, or skip it',
+                            self::LIFETIME_PREFIX,
+                            $charge->code,
+                            $exam['name'],
+                            $earlier['code'],
+                            $earlier['date']
+                        );
+                    }
+                    break;
+                }
             }
 
             // The same procedure again for the patient that day, posted or posting now: a

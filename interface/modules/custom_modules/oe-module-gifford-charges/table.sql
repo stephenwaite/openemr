@@ -165,6 +165,9 @@ CREATE TABLE IF NOT EXISTS `gifford_dx_exam` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(64) NOT NULL COMMENT 'what the coders call the list (the workbook tab)',
     `cpts` VARCHAR(255) NOT NULL COMMENT 'comma list of the CPT codes the list is for',
+    `requires` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'comma list of codes (no dot) a charge needs, every one of them',
+    `requires_one_of` VARCHAR(1000) NOT NULL DEFAULT '' COMMENT 'comma list of codes (no dot) a charge needs at least one of',
+    `once_per_lifetime` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: Medicare pays one of the exam per patient, ever',
     `updated_by` INT NULL COMMENT 'users.id',
     `updated_at` DATETIME NOT NULL,
     PRIMARY KEY (`id`),
@@ -176,7 +179,7 @@ CREATE TABLE IF NOT EXISTS `gifford_dx_exam_code` (
     `exam_id` INT NOT NULL COMMENT 'gifford_dx_exam.id',
     `code` VARCHAR(8) NOT NULL COMMENT 'ICD-10-CM code without the dot; the first code of a range',
     `code_to` VARCHAR(8) NOT NULL DEFAULT '' COMMENT 'the last code of a range, empty for a single code',
-    `conditional` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 when the list marks the code with its asterisk condition',
+    `only_cpts` VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'comma list of the exam''s CPT codes the code supports; empty: all of them',
     `added_by` INT NULL COMMENT 'users.id',
     `added_at` DATETIME NOT NULL,
     PRIMARY KEY (`id`),
@@ -192,6 +195,27 @@ CREATE TABLE IF NOT EXISTS `gifford_dx_exam_note` (
     PRIMARY KEY (`id`),
     KEY `exam_id` (`exam_id`)
 ) ENGINE=InnoDB;
+
+#IfMissingColumn gifford_dx_exam requires
+ALTER TABLE `gifford_dx_exam` ADD COLUMN `requires` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'comma list of codes (no dot) a charge needs, every one of them' AFTER `cpts`;
+#EndIf
+
+#IfMissingColumn gifford_dx_exam requires_one_of
+ALTER TABLE `gifford_dx_exam` ADD COLUMN `requires_one_of` VARCHAR(1000) NOT NULL DEFAULT '' COMMENT 'comma list of codes (no dot) a charge needs at least one of' AFTER `requires`;
+#EndIf
+
+#IfMissingColumn gifford_dx_exam once_per_lifetime
+ALTER TABLE `gifford_dx_exam` ADD COLUMN `once_per_lifetime` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: Medicare pays one of the exam per patient, ever' AFTER `requires_one_of`;
+#EndIf
+
+#IfMissingColumn gifford_dx_exam_code only_cpts
+ALTER TABLE `gifford_dx_exam_code` ADD COLUMN `only_cpts` VARCHAR(64) NOT NULL DEFAULT '' COMMENT 'comma list of the exam''s CPT codes the code supports; empty: all of them' AFTER `code_to`;
+#EndIf
+
+-- The workbook's asterisk, loaded as a flag before the rules above took its place.
+#IfColumn gifford_dx_exam_code conditional
+ALTER TABLE `gifford_dx_exam_code` DROP COLUMN `conditional`;
+#EndIf
 
 -- The parts of the lists file nobody edits by hand, kept as they were loaded: VT Medicaid's
 -- cannot-be-primary and unspecified codes, and the coders' quick-pick list.
