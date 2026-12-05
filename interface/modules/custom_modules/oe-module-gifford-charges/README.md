@@ -286,6 +286,33 @@ the visit.
 Go-live needs the module's `table.sql` run again (table `gifford_dx`) and the site's
 ICD-10 code set loaded: a code is valid when it is active and valid for coding there.
 
+## The coders' lists (Fees > Gifford Dx Lists)
+
+The checks above and the model's prompt read the coders' lists: one list for each exam
+Medicare limits by diagnosis (the CPT codes it is for, the diagnoses that support the exam
+as single codes and ranges, and the coders' notes, which go to the model with every report
+of that exam), VT Medicaid's cannot-be-primary and unspecified codes, and the coders'
+quick-pick list. They started as the coders' workbook (`RadiologyDiags.ods`, turned into
+`gifford-dx-lists.json` by `gifford-dx-lists.py`) and are kept in the site's database
+(`gifford_dx_exam`, `gifford_dx_exam_code`, `gifford_dx_exam_note`, `gifford_dx_list_part`;
+needs the module's `table.sql` run again).
+
+- **Load once:** `bin/console gifford:dx-lists-import --site=<site> --lists=<gifford-dx-lists.json>`.
+  A later run replaces VT Medicaid's two lists and the quick-pick list with the file's (how a
+  new Medicaid list comes in) and leaves the exam lists alone; `--replace-exams` replaces
+  them too, losing what was edited on the page.
+- **Edit:** on Fees > Gifford Dx Lists a biller or coder adds an exam with its CPT codes
+  (a CPT code belongs to one exam), adds diagnoses (codes separated by blanks or commas, a
+  range as `E24.2 - E24.4`; a single code has to be valid for billing in the site's ICD-10
+  set) or removes them, and adds or removes notes. When Medicare denies a diagnosis for an
+  exam under an LCD or NCD, this is where it is taken off the list, or the exam gets a
+  list and a note.
+- **Use:** the suggestion runs read a file, so write it out before a run:
+  `bin/console gifford:dx-lists-export --site=<site> > gifford-dx-lists.json` prints the
+  lists file with the exam lists as they are now (nothing else goes to standard output).
+  That file is what `dx_compare.php --lists`, `gifford:dx-import --lists` and the Rutland
+  autocode (`/home/rri/gifford-dx-lists.json`) take. An edit is used from the next export.
+
 ## Measure answers from the report (Fees > Quality Measures)
 
 A charge that carries a quality measure (QMM26, 364, 405, 406) is held until its questions

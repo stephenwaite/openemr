@@ -16,6 +16,8 @@ namespace Cmsvt\OpenEMR\Modules\GiffordCharges;
 
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\GiffordClaimRules;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\PostedLineReferrers;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\DxListsExportCommand;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\DxListsImportCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportCciCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportDxCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\ImportMeasuresCommand;
@@ -64,6 +66,8 @@ final readonly class Bootstrap
                 $event->setCommand(ImportDxCommand::class, new ImportDxCommand());
                 $event->setCommand(ImportMeasuresCommand::class, new ImportMeasuresCommand());
                 $event->setCommand(MergeSameDayCommand::class, new MergeSameDayCommand());
+                $event->setCommand(DxListsImportCommand::class, new DxListsImportCommand());
+                $event->setCommand(DxListsExportCommand::class, new DxListsExportCommand());
             }
         );
         $globals = $this->globals;
