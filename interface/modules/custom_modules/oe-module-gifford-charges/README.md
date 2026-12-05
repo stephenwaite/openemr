@@ -74,9 +74,10 @@ in one transaction:
   - no charge of the encounter has been billed yet (claim generated, or marked as
     cleared);
   - the second visit's `prov_ref_npi` is a 10-digit NPI;
-  - the referring providers are the same, or every payer of the visit is billed
+  - the referring providers are the same, or the visit's primary payer is billed
     electronically (its insurance company has an X12 partner). A paper claim has room
-    for one referring provider.
+    for one referring provider. Only the primary payer is asked: a secondary's claim
+    printed for such an encounter names the encounter's referring provider.
 
   Otherwise the visit gets its own encounter, as before. The shared encounter keeps the
   first visit's number (`external_id`) and referring provider. A charge referred by

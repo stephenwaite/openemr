@@ -85,6 +85,7 @@ class ChargePosterTest extends TestCase
     private int $providerId = 0;
 
     private int $companyId = 0;
+    private int $paperCompanyId = 0;
 
     /** @var list<int> */
     private array $codeIds = [];
@@ -191,8 +192,10 @@ class ChargePosterTest extends TestCase
         if ($this->partnerId > 0) {
             QueryUtils::sqlStatementThrowException('DELETE FROM `x12_partners` WHERE `id` = ?', [$this->partnerId]);
         }
-        QueryUtils::sqlStatementThrowException('DELETE FROM `addresses` WHERE `foreign_id` = ?', [$this->companyId]);
-        QueryUtils::sqlStatementThrowException('DELETE FROM `insurance_companies` WHERE `id` = ?', [$this->companyId]);
+        foreach (array_filter([$this->companyId, $this->paperCompanyId]) as $companyId) {
+            QueryUtils::sqlStatementThrowException('DELETE FROM `addresses` WHERE `foreign_id` = ?', [$companyId]);
+            QueryUtils::sqlStatementThrowException('DELETE FROM `insurance_companies` WHERE `id` = ?', [$companyId]);
+        }
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_payer_map` WHERE `mnemonic` LIKE ?', ['%' . $this->token]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_patient_payer` WHERE `member_id` LIKE ?', ['%' . $this->token]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `facility` WHERE `id` = ?', [$this->facilityId]);
@@ -604,6 +607,39 @@ class ChargePosterTest extends TestCase
         $this->assertSame(self::text($this->line($sameFirst)['encounter']), self::text($this->line($sameSecond)['encounter']));
     }
 
+    public function testOnlyThePrimaryPayerDecidesWhetherVisitsWithTwoReferringProvidersShare(): void
+    {
+        $this->billElectronically();
+        $paper = $this->paperPayer();
+        // Primary electronic, secondary on paper: the 837P names each referring provider.
+        $secondaryOnPaper = self::policy(2, $paper);
+        // The other way round, another patient: the primary's paper claim has room for one.
+        $primaryOnPaper = ['pat_mrn' => $this->mrn . 'P'] + self::policy(1, $paper) + self::policy(2, $this->payer);
+        [$first, $second, $paperFirst, $paperSecond] = $this->stage([
+            $this->row($secondaryOnPaper),
+            $this->otherVisitRow($secondaryOnPaper),
+            $this->row($primaryOnPaper + ['encounter_num' => 'GH-1P' . $this->token, 'chg_accession' => 'AP' . $this->token]),
+            $this->otherVisitRow($primaryOnPaper + ['encounter_num' => 'GH-2P' . $this->token, 'chg_accession' => 'BP' . $this->token]),
+        ]);
+
+        $this->post();
+
+        $this->assertSame(
+            ['posted', 'posted', 'posted', 'posted'],
+            array_map(fn (int $id): string => self::text($this->line($id)['status']), [$first, $second, $paperFirst, $paperSecond])
+        );
+        $this->assertSame(
+            [['primary', (string) $this->companyId], ['secondary', (string) $this->paperCompanyId]],
+            array_map(self::text2(...), QueryUtils::fetchRecords(
+                "SELECT `type`, `provider` FROM `insurance_data` WHERE `pid` = ? AND `provider` NOT IN ('', '0') ORDER BY `type`",
+                [$this->line($first)['pid']]
+            )),
+            'the paper payer is the secondary'
+        );
+        $this->assertSame(self::text($this->line($first)['encounter']), self::text($this->line($second)['encounter']));
+        $this->assertNotSame(self::text($this->line($paperFirst)['encounter']), self::text($this->line($paperSecond)['encounter']));
+    }
+
     public function testTheClaimNamesAJoinedVisitsProvidersOnItsOwnLines(): void
     {
         $this->billElectronically();
@@ -801,16 +837,71 @@ class ChargePosterTest extends TestCase
         $this->assertSame(self::int($this->line($sameFirst)['encounter']), self::int($this->line($sameSecond)['encounter']));
     }
 
+    public function testAMergeAsksOnlyThePrimaryPayerWhetherTheClaimIsOnPaper(): void
+    {
+        $this->billElectronically();
+        $paper = $this->paperPayer();
+        [$first, $second] = $this->splitDay('', [], self::policy(2, $paper));
+        [$paperFirst, $paperSecond] = $this->splitDay('P', [], self::policy(1, $paper) + self::policy(2, $this->payer));
+        $merger = new SameDayMerger();
+
+        $outcomes = $merger->run(true, self::int($this->line($first)['pid']));
+        $this->assertSame([null], array_map(static fn (SameDayMerge $merge): ?MergeSkip => $merge->skipped, $outcomes));
+        $this->assertSame(self::int($this->line($first)['encounter']), self::int($this->line($second)['encounter']));
+
+        $outcomes = $merger->run(true, self::int($this->line($paperFirst)['pid']));
+        $this->assertSame([MergeSkip::PaperReferrers], array_map(static fn (SameDayMerge $merge): ?MergeSkip => $merge->skipped, $outcomes));
+        $this->assertNotSame(self::int($this->line($paperFirst)['encounter']), self::int($this->line($paperSecond)['encounter']));
+    }
+
+    /**
+     * A second insurance company with no X12 partner (its claims go on paper), mapped to
+     * the mnemonic returned.
+     */
+    private function paperPayer(): string
+    {
+        $mnemonic = 'PPR' . $this->token;
+        $this->paperCompanyId = QueryUtils::generateId();
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO `insurance_companies` (`id`, `name`, `cms_id`, `ins_type_code`) VALUES (?, ?, '', 17)",
+            [$this->paperCompanyId, 'Paper ' . $this->token]
+        );
+        $this->giveAddress($this->paperCompanyId);
+        (new PayerMap())->set($mnemonic, $this->paperCompanyId, new \DateTimeImmutable(self::NOW));
+
+        return $mnemonic;
+    }
+
+    /**
+     * The file's columns of the policy with that rank, for the test's patient.
+     *
+     * @return array<string, string>
+     */
+    private static function policy(int $rank, string $mnemonic): array
+    {
+        return [
+            "ins{$rank}_rank" => (string) $rank,
+            "ins{$rank}_mnemonic" => $mnemonic,
+            "ins{$rank}_payer_name" => 'PAYER ' . $rank,
+            "ins{$rank}_member_id" => '3809' . $rank,
+            "ins{$rank}_sub_name" => 'Testpatient, Ann',
+            "ins{$rank}_sub_dob" => '03/25/1964',
+            "ins{$rank}_sub_gender" => 'F',
+            "ins{$rank}_relate" => '18',
+        ];
+    }
+
     /**
      * Two visits of a patient's day on encounters of their own, as the import posted them
      * before it put a day's visits on one.
      *
      * @param array<string, string> $second what the second visit's row has otherwise
+     * @param array<string, string> $both what both visits' rows have otherwise
      * @return array{int, int} the two lines' ids
      */
-    private function splitDay(string $suffix = '', array $second = []): array
+    private function splitDay(string $suffix = '', array $second = [], array $both = []): array
     {
-        $patient = $suffix === '' ? [] : ['pat_mrn' => $this->mrn . $suffix];
+        $patient = $both + ($suffix === '' ? [] : ['pat_mrn' => $this->mrn . $suffix]);
         [$a] = $this->stage([$this->row($patient + ['encounter_num' => "GH-1$suffix" . $this->token, 'chg_accession' => "A$suffix" . $this->token])]);
         $this->post();
         $first = $this->line($a);
