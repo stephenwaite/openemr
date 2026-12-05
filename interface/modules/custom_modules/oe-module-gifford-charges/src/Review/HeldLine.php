@@ -31,6 +31,7 @@ final readonly class HeldLine
      * @param list<array{rank: int, mnemonic: string, name: string}> $genericPayers the line's policies under a generic
      *        payer that still need a person to choose the patient's insurance company
      * @param bool $priorApproval held for want of BCBSVT's authorization number, which a person can release to post without one
+     * @param bool $cciPair held as the column 2 code of an NCCI pair that allows a modifier, which a person can release to post with 59
      */
     public function __construct(
         public int $id,
@@ -56,6 +57,7 @@ final readonly class HeldLine
         public bool $accident = false,
         public array $genericPayers = [],
         public bool $priorApproval = false,
+        public bool $cciPair = false,
     ) {
     }
 }

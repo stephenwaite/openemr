@@ -449,7 +449,7 @@ class ChargePosterTest extends TestCase
         $bcbsvt = 'BCBSVT' . $this->token;
         (new PayerMap())->set($bcbsvt, $this->companyId, new \DateTimeImmutable(self::NOW));
         $this->price('70553', '26', '210.00');
-        $this->price('70551', '26', '150.00');
+        $this->price('72148', '26', '150.00');
         // Each on its own visit and day, so no line is taken for a repeat procedure.
         [$none, $other, $authorized, $stateEmployee, $emergency] = $this->stage([
             $this->bcbsvtRow($bcbsvt, 'N', '08/20/2026'),
@@ -481,7 +481,8 @@ class ChargePosterTest extends TestCase
         $this->assertSame(0, $this->post()->posted, 'it stays held on the next run');
 
         // A later file adds an exam to the visit that came with a number: the encounter has it.
-        [$later] = $this->stage([$this->bcbsvtRow($bcbsvt, 'A', '08/21/2026', ['chg_cpt' => '70551', 'chg_accession' => 'L' . $this->token])]);
+        // (An exam with no NCCI edit against the first: a pair would wait for a person.)
+        [$later] = $this->stage([$this->bcbsvtRow($bcbsvt, 'A', '08/21/2026', ['chg_cpt' => '72148', 'chg_accession' => 'L' . $this->token])]);
         $this->assertSame(1, $this->post()->posted);
         $this->assertSame('posted', $this->line($later)['status']);
         $this->assertSame($this->line($authorized)['encounter'], $this->line($later)['encounter']);
@@ -1367,22 +1368,39 @@ class ChargePosterTest extends TestCase
         $this->assertSame('posted', $this->line($changed)['status']);
     }
 
-    public function testTheColumn2CodeOfAnNcciPairPostsWith59(): void
+    public function testTheColumn2CodeOfAnNcciPairWaitsForAPersonAndPostsWith59(): void
     {
         $this->cciEdit($this->code, $this->bareCode, '1');
         [$column1, $column2, $otherDay, $distinct] = $this->stage([
             $this->row(),
             $this->row(['chg_cpt' => $this->bareCode, 'chg_mod1' => 'RT', 'chg_accession' => 'H' . $this->token]),
-            // The same pair on another day, the column 2 code alone that day: no 59.
+            // The same pair on another day, the column 2 code alone that day: no 59, not held.
             $this->row(['chg_cpt' => $this->bareCode, 'chg_dos' => '08/21/2026', 'enc_admit_date' => '08/21/2026', 'chg_accession' => 'I' . $this->token]),
-            // Gifford's own XU is kept and nothing is added.
+            // Gifford's own XU is kept: nothing is added and nobody is asked.
             $this->row(['chg_dos' => '08/22/2026', 'enc_admit_date' => '08/22/2026', 'chg_accession' => 'J' . $this->token]),
         ]);
         [$withXu] = $this->stage([
             $this->row(['chg_cpt' => $this->bareCode, 'chg_mod1' => 'XU', 'chg_dos' => '08/22/2026', 'enc_admit_date' => '08/22/2026', 'chg_accession' => 'K' . $this->token]),
         ]);
 
-        $this->assertSame(5, $this->post()->posted);
+        // One exam or two is a person's call: the column 2 line waits, the rest post.
+        $this->assertSame(4, $this->post()->posted);
+        $this->assertSame(['posted', 'held'], [$this->line($column1)['status'], $this->line($column2)['status']]);
+        $this->assertSame(
+            ['NCCI pair: ' . $this->bareCode . ' and ' . $this->code . ' for this patient on 2026-08-20: one exam or two?'
+                . ' Post it with 59 when it was a distinct service (another session or site), or skip it'],
+            $this->problems($column2)
+        );
+        $held = array_values(array_filter(
+            (new ReviewRepository(new ChargeRowParser(), new PayerMap()))->heldLines(),
+            static fn (HeldLine $l): bool => $l->id === $column2
+        ));
+        $this->assertSame([true, false], [$held[0]->cciPair, $held[0]->cci], 'the review page offers Post with 59');
+        $this->assertSame(0, $this->post()->posted, 'it stays held on the next run');
+
+        // A person says it was a distinct service.
+        $this->assertTrue((new ReviewRepository(new ChargeRowParser(), new PayerMap()))->release($column2, new \DateTimeImmutable(self::NOW)));
+        $this->assertSame(1, $this->post()->posted);
         $this->assertSame(
             ['26', 'RT:59', '', '26', 'XU'],
             array_map($this->billedModifier(...), [$column1, $column2, $otherDay, $distinct, $withXu])
@@ -1431,7 +1449,7 @@ class ChargePosterTest extends TestCase
         $this->assertSame('26', $this->billedModifier($column1));
     }
 
-    public function testAnNcciPairOnOppositeSidesStillPostsWith59(): void
+    public function testAnNcciPairOnOppositeSidesWaitsTooAndTakesIts59AfterTheSide(): void
     {
         // Stephen 2026-11-18: LT and RT don't replace the 59; it goes after the side
         // (73223-LT with 73221-RT: 73221 as 26:RT:59).
@@ -1443,7 +1461,11 @@ class ChargePosterTest extends TestCase
             $this->row(['chg_cpt' => $this->bareCode, 'chg_mod1' => 'LT', 'chg_dos' => '08/22/2026', 'enc_admit_date' => '08/22/2026', 'chg_accession' => 'L' . $this->token]),
         ]);
 
-        $this->assertSame(4, $this->post()->posted);
+        $this->assertSame(2, $this->post()->posted);
+        $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
+        $this->assertTrue($review->release($rightColumn2, new \DateTimeImmutable(self::NOW)));
+        $this->assertTrue($review->release($both2, new \DateTimeImmutable(self::NOW)));
+        $this->assertSame(2, $this->post()->posted);
         $this->assertSame(
             ['26:LT', 'RT:59', '26:50', 'LT:59'],
             array_map($this->billedModifier(...), [$leftColumn1, $rightColumn2, $both1, $both2])

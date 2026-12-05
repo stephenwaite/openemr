@@ -229,10 +229,16 @@ When a line posts, its code is looked up against the patient's other codes for t
 (pending in any visit, or posted and still billed), as the billing system's `cci005`
 did:
 
-- **Indicator 1:** the column 2 code posts with `59` after its other modifiers
-  (`26:RT:59`), unless it already has `59`, `XE`, `XS`, `XP` or `XU` (Gifford's own are
-  kept). If the column 2 code was posted earlier without one, the new line is held
-  until `59` is added to that charge in the fee sheet, or a person posts or skips it.
+- **Indicator 1:** the column 2 line is held on Fees > Gifford Charges ("NCCI pair:")
+  for a person to say whether the two were distinct services, which the reports show and
+  the file does not: an MRCP and an abdomen MRI in one session are one exam, a pelvis
+  film beside a hip code that includes the pelvis is none. **Post with 59** posts it with
+  `59` after its other modifiers (`26:RT:59`); **Skip** leaves it off. The column 1 line
+  posts meanwhile. A column 2 line Gifford sent with `59`, `XE`, `XS`, `XP` or `XU` is
+  not held and keeps its own modifier. If the column 2 code was posted earlier without
+  one, the new line is held until `59` is added to that charge in the fee sheet, or a
+  person posts or skips it. (Until 2026-12 the column 2 code got `59` by itself, as the
+  billing system's `cci005` did.)
 - **Indicator 0:** the column 2 line is held (the pair is not billed together); the
   column 1 line posts, unless the column 2 code is already posted, which holds it too.
   **Post it** posts a held line as it is.
