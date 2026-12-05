@@ -36,6 +36,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SameDayMerge;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SameDayMerger;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SiteWriter;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\VaCommunityCare;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\HeldLine;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReviewRepository;
@@ -641,6 +642,60 @@ class ChargePosterTest extends TestCase
         $this->assertNotSame(self::text($this->line($paperFirst)['encounter']), self::text($this->line($paperSecond)['encounter']));
     }
 
+    public function testAVaCommunityCareVisitWithNoAuthorizationNumberIsBilledToTheOtherPayer(): void
+    {
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `cms_id` = ? WHERE `id` = ?', [VaCommunityCare::PAYER_ID, $this->companyId]);
+        $primary = fn (int $lineId): string => self::text(QueryUtils::fetchSingleValue(
+            "SELECT `provider` FROM `insurance_data` WHERE `pid` = ? AND `type` = 'primary' ORDER BY `date` DESC, `id` DESC LIMIT 1",
+            'provider',
+            [$this->line($lineId)['pid']]
+        ));
+
+        // No insurance company has the other payer's ID yet: the visit waits for one.
+        [$unauthorized] = $this->stage([$this->row()]);
+        $this->post();
+        $this->assertSame('held', $this->line($unauthorized)['status']);
+        $this->assertSame([VaCommunityCare::problem($this->payer, 'TEST PAYER')], $this->problems($unauthorized));
+
+        // With one, it posts there; a visit with a number goes to VA Community Care.
+        $other = $this->otherPayer(VaCommunityCare::UNAUTHORIZED_PAYER_ID);
+        [$authorized] = $this->stage([$this->row([
+            'pat_mrn' => $this->mrn . 'A',
+            'encounter_num' => 'GH-A' . $this->token,
+            'chg_accession' => 'AA' . $this->token,
+            'enc_auth_num' => 'VA0012345',
+        ])]);
+        $this->post();
+
+        $this->assertSame(['posted', 'posted'], [$this->line($unauthorized)['status'], $this->line($authorized)['status']]);
+        $this->assertSame((string) $other, $primary($unauthorized));
+        $this->assertSame((string) $this->companyId, $primary($authorized));
+        $this->assertSame(
+            '38097',
+            self::text(QueryUtils::fetchSingleValue(
+                "SELECT `policy_number` FROM `insurance_data` WHERE `pid` = ? AND `type` = 'primary' AND `provider` = ?",
+                'policy_number',
+                [$this->line($unauthorized)['pid'], $other]
+            )),
+            'the policy keeps the member id the file gives'
+        );
+
+        // A person gets the number, puts it on the encounter and the policy back; the visit's
+        // late charge leaves both as they are.
+        $line = $this->line($unauthorized);
+        (new SiteWriter())->addBillingOptions(self::int($line['pid']), self::int($line['encounter']), null, 'VA0099999');
+        QueryUtils::sqlStatementThrowException(
+            "UPDATE `insurance_data` SET `provider` = ? WHERE `pid` = ? AND `type` = 'primary'",
+            [$this->companyId, $line['pid']]
+        );
+        [$late] = $this->stage([$this->row(['chg_accession' => 'L' . $this->token, 'chg_cpt' => $this->bareCode])]);
+        $this->post();
+
+        $this->assertSame('posted', $this->line($late)['status']);
+        $this->assertSame($line['encounter'], $this->line($late)['encounter']);
+        $this->assertSame((string) $this->companyId, $primary($late));
+    }
+
     public function testTheClaimNamesAJoinedVisitsProvidersOnItsOwnLines(): void
     {
         $this->billElectronically();
@@ -871,6 +926,21 @@ class ChargePosterTest extends TestCase
         (new PayerMap())->set($mnemonic, $this->paperCompanyId, new \DateTimeImmutable(self::NOW));
 
         return $mnemonic;
+    }
+
+    /**
+     * A second insurance company with that payer ID.
+     */
+    private function otherPayer(string $payerId): int
+    {
+        $this->paperCompanyId = QueryUtils::generateId();
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO `insurance_companies` (`id`, `name`, `cms_id`, `ins_type_code`) VALUES (?, ?, ?, 17)",
+            [$this->paperCompanyId, 'Other ' . $this->token, $payerId]
+        );
+        $this->giveAddress($this->paperCompanyId);
+
+        return $this->paperCompanyId;
     }
 
     /**

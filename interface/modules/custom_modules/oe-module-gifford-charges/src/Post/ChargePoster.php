@@ -63,6 +63,8 @@ use Psr\Clock\ClockInterface;
  *   is not a 10-digit NPI): the claim would go out without the ordering provider, which
  *   Medicare requires on a diagnostic exam. Until a person releases it, to post without one
  *   and add the provider on the encounter, or skips it;
+ * - its payer is VA Community Care, the visit has no authorization number and no insurance
+ *   company has the payer ID such a visit is billed to (VaCommunityCare);
  * - its primary payer is a BCBSVT plan, its code is on BCBSVT's prior approval list for an
  *   outpatient (BcbsvtPriorApproval) and the visit has no authorization number, from the
  *   file or on the encounter already posted: until a person releases it, to post without
@@ -216,6 +218,18 @@ final readonly class ChargePoster
         $visit = self::encounterOf($first);
         $dateOfService = self::chargeOf($first)->dateOfService;
 
+        $pid = $this->site->findPatientByMrn($patient->mrn);
+        $existing = $pid === null ? null : $this->site->findEncounter($pid, $visit->visitNumber, $dateOfService);
+        // No encounter of its own: the one its earlier lines went on.
+        $posted = [];
+        if ($pid !== null && $existing === null) {
+            $posted = $this->lines->postedVisits($patient->mrn, $dateOfService);
+            $existing = $this->followedEncounter($pid, $visit, $dateOfService, $posted);
+        }
+        // The file's authorization number, or one a person put on the visit's encounter.
+        $visitAuthorized = PriorAuthorization::forForm($visit->authorizationNumber) !== ''
+            || ($pid !== null && $existing !== null && $this->site->hasPriorAuthorization($pid, $existing['encounter']));
+
         // Problems that hold every line of the visit.
         $visitProblems = [];
         $companies = [];
@@ -232,6 +246,13 @@ final readonly class ChargePoster
             if ($companyId === null) {
                 $visitProblems[] = sprintf('payer %s (%s) is not mapped to an insurance company', $policy->payerMnemonic, $policy->payerName);
                 continue;
+            }
+            if (VaCommunityCare::billsOtherPayer($this->site->payerId($companyId), $visitAuthorized)) {
+                $companyId = $this->site->companyWithPayerId(VaCommunityCare::UNAUTHORIZED_PAYER_ID);
+                if ($companyId === null) {
+                    $visitProblems[] = VaCommunityCare::problem($policy->payerMnemonic, $policy->payerName);
+                    continue;
+                }
             }
             if (!$this->site->companyHasAddress($companyId)) {
                 $visitProblems[] = sprintf(
@@ -256,18 +277,12 @@ final readonly class ChargePoster
         }
         $placeOfService = $places[0] ?? null;
 
-        $pid = $this->site->findPatientByMrn($patient->mrn);
-        $existing = $pid === null ? null : $this->site->findEncounter($pid, $visit->visitNumber, $dateOfService);
-        // No encounter of its own: the one its earlier lines went on, else another visit's
-        // that day that it can share, so the day's charges go on one claim.
+        // Still no encounter: another visit's that day that it can share, so the day's
+        // charges go on one claim.
         $joins = false;
         if ($pid !== null && $existing === null) {
-            $posted = $this->lines->postedVisits($patient->mrn, $dateOfService);
-            $existing = $this->followedEncounter($pid, $visit, $dateOfService, $posted);
-            if ($existing === null) {
-                $existing = $this->sharableEncounter($pid, $first, $placeOfService, $posted, $companies[self::PRIMARY_RANK] ?? null);
-                $joins = $existing !== null;
-            }
+            $existing = $this->sharableEncounter($pid, $first, $placeOfService, $posted, $companies[self::PRIMARY_RANK] ?? null);
+            $joins = $existing !== null;
         }
         if ($existing !== null && $placeOfService !== null && $existing['pos_code'] !== $placeOfService) {
             $visitProblems[] = sprintf('place of service %s differs from the encounter already posted (%s)', $placeOfService, $existing['pos_code'] ?? 'none');

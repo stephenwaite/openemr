@@ -355,6 +355,30 @@ final class SiteWriter
     }
 
     /**
+     * The insurance company's payer ID ('' when it has none).
+     */
+    public function payerId(int $insuranceCompanyId): string
+    {
+        $payerId = QueryUtils::fetchSingleValue('SELECT `cms_id` FROM `insurance_companies` WHERE `id` = ?', 'cms_id', [$insuranceCompanyId]);
+
+        return is_string($payerId) ? trim($payerId) : '';
+    }
+
+    /**
+     * The active insurance company with this payer ID, the oldest when there are several.
+     */
+    public function companyWithPayerId(string $payerId): ?int
+    {
+        $id = QueryUtils::fetchSingleValue(
+            'SELECT `id` FROM `insurance_companies` WHERE `cms_id` = ? AND `inactive` = 0 ORDER BY `id` LIMIT 1',
+            'id',
+            [$payerId]
+        );
+
+        return is_numeric($id) ? (int) $id : null;
+    }
+
+    /**
      * Whether the insurance company has an address a claim can carry: street, city, state
      * and a zip of at least five digits.
      */
