@@ -101,6 +101,12 @@ final readonly class ChargePoster
     /** The start of the problem an NCCI edit holds a line with. */
     public const CCI_PREFIX = 'NCCI:';
 
+    /**
+     * The start of the problem the column 2 code of a pair that allows a modifier is held
+     * with, until a person says it was a distinct service (it then posts with 59) or skips it.
+     */
+    public const CCI_PAIR_PREFIX = 'NCCI pair:';
+
     /** The start of the problem a missing referring provider holds a line with. */
     public const REFERRER_PREFIX = 'no referring provider:';
 
@@ -622,9 +628,12 @@ final readonly class ChargePoster
 
     /**
      * The NCCI edits between this charge and the patient's other codes that day, pending
-     * or posted. Returns the price to post with (59 added when this is the column 2 code of
-     * a pair that allows a modifier and it has none of 59, XE, XS, XP, XU) and the problems
-     * that hold the line instead. A released line is never held here.
+     * or posted. Returns the price to post with and the problems that hold the line instead.
+     * The column 2 code of a pair that allows a modifier is held unless Gifford sent it with
+     * one of 59, XE, XS, XP, XU: whether the two were distinct services (two sessions, two
+     * sites) is for a person who can read the reports, and 59 added to every such pair said
+     * they always were. Released by that person, it posts with 59. A released line is never
+     * held here.
      *
      * @param list<string> $pendingCodes the patient's other pending codes that day
      * @return array{PricedCharge, list<string>}
@@ -667,6 +676,15 @@ final readonly class ChargePoster
             }
             if ($isColumn2) {
                 $needs59 = true;
+                if (!$distinct) {
+                    $problems[] = sprintf(
+                        '%s %s and %s for this patient on %s: one exam or two? Post it with 59 when it was a distinct service (another session or site), or skip it',
+                        self::CCI_PAIR_PREFIX,
+                        $code,
+                        $other,
+                        $date
+                    );
+                }
             } elseif ($postedModifiers !== null && array_intersect(self::DISTINCT_MODIFIERS, $postedModifiers) === []) {
                 $problems[] = sprintf(
                     '%s %s, already posted for this patient on %s, needs modifier 59 to be billed with %s; add it in the fee sheet and this line posts on the next run, or post it anyway, or skip it',
