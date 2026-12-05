@@ -121,6 +121,15 @@ in one transaction:
   the 837P carries `REF*G1`. On an accident claim it goes on the same form as the cause.
   A number longer than the form's 20 characters is left off for a person to deal with.
   An encounter that already exists is left as it is.
+- **VA Community Care with no authorization:** a visit whose payer is mapped to the
+  insurance company with payer ID `VACCN` and that has no authorization number (none in
+  `enc_auth_num`, or one too long for the form, and none on the Misc Billing Options of the
+  visit's encounter when it exists already) is billed to the insurance company with payer
+  ID `12115` instead: that company goes on the patient's policy for the date of service,
+  with the member id and subscriber the file gives. It is the practice's rule
+  (`src/Post/VaCommunityCare.php`). When no active insurance company has payer ID `12115`
+  the visit is held until one is added. With a number the visit is billed to VA Community
+  Care as mapped.
 - **BCBSVT prior approval:** a charge whose code is on BCBSVT's prior approval list for
   outpatient imaging (CT, CTA, MRI, MRA, PET, SPECT, cardiac blood pool and gamma imaging;
   the list is in `src/Post/BcbsvtPriorApproval.php`, the same as the practice's check of its
