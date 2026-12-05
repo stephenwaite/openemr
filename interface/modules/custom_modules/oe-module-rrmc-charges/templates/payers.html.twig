@@ -1,0 +1,120 @@
+{#
+ # The RRMC payer code page: RRMC's payer codes and the insurance company each
+ # stands for, with a form to add a code or give one another company.
+ #
+ # @package   OpenEMR
+ # @link      https://www.open-emr.org
+ # @author    Stephen Waite <stephen.waite@cmsvt.com>
+ # @copyright Copyright (c) 2026 Care Management Solutions, Inc. <stephen.waite@cmsvt.com>
+ # @license   https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
+ #}
+<!DOCTYPE html>
+<html>
+<head>
+    <title>{{ 'RRMC Payer Codes'|xlt }}</title>
+    {{ setupHeader(['common']) }}
+</head>
+<body class="body_top">
+<div class="container-fluid p-2 pl-4">
+    <h1>{{ 'RRMC Payer Codes'|xlt }}</h1>
+    <p>{{ 'Each RRMC payer code and the insurance company a patient gets when the charge file carries it.'|xlt }}</p>
+    {% if message %}<div class="alert alert-success" id="payerMessage">{{ message|text }}</div>{% endif %}
+    {% if error %}<div class="alert alert-danger" id="payerError">{{ error|text }}</div>{% endif %}
+
+    {% if unmapped %}
+        <div class="alert alert-warning" id="payerUnmapped">
+            <strong>{{ 'Codes in recent charge files with no company'|xlt }}:</strong>
+            {% for code, times in unmapped %}
+                <a href="#" class="js-payer-pick mr-2" data-code="{{ code|attr }}">{{ code|text }}</a><span class="mr-3">({{ times|text }})</span>
+            {% endfor %}
+        </div>
+    {% endif %}
+
+    <form method="post" id="payerForm" class="form-inline mb-3" onsubmit="return top.restoreSession()">
+        {{ csrfToken('default', 'csrf_token_form') }}
+        <input type="hidden" name="action" value="save" />
+        <label for="payerCode" class="mr-2">{{ 'RRMC code'|xlt }}</label>
+        <input type="text" id="payerCode" name="rrmc_code" class="form-control mr-3" maxlength="5" size="6" value="{{ typedCode|attr }}" autocomplete="off" required />
+        <label for="payerCompany" class="mr-2">{{ 'Insurance company'|xlt }}</label>
+        <input type="text" id="payerCompany" name="company" class="form-control mr-3" list="payerCompanies" size="50" value="{{ typedCompany|attr }}"
+               placeholder="{{ 'Type part of the name or the id'|xla }}" autocomplete="off" required />
+        <datalist id="payerCompanies">
+            {% for company in companies %}
+                <option value="{{ company.id|attr }} {{ company.name|attr }}"></option>
+            {% endfor %}
+        </datalist>
+        <button type="submit" class="btn btn-primary">{{ 'Save'|xlt }}</button>
+    </form>
+
+    <div class="form-group">
+        <input type="text" id="payerFilter" class="form-control" placeholder="{{ 'Filter by code or company'|xla }}" autocomplete="off" />
+    </div>
+    <table class="table table-sm table-striped" id="payerTable">
+        <thead>
+            <tr>
+                <th>{{ 'RRMC code'|xlt }}</th>
+                <th>{{ 'Company id'|xlt }}</th>
+                <th>{{ 'Insurance company'|xlt }}</th>
+                <th>{{ 'Old name'|xlt }}</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for code in codes %}
+                <tr>
+                    <td>{{ code.rrmcCode|text }}</td>
+                    <td>{{ code.companyKey|text }}</td>
+                    <td>
+                        {% if code.companyName is null %}
+                            <span class="text-danger">{{ 'No insurance company has this id'|xlt }}</span>
+                        {% else %}
+                            {{ code.companyName|text }}{% if code.companyInactive %} <span class="text-danger">({{ 'inactive'|xlt }})</span>{% endif %}
+                        {% endif %}
+                    </td>
+                    <td>{{ code.note|text }}</td>
+                    <td class="text-nowrap">
+                        <button type="button" class="btn btn-sm btn-secondary js-payer-pick" data-code="{{ code.rrmcCode|attr }}"
+                                data-company="{% if code.companyName is not null %}{{ code.companyKey|attr }} {{ code.companyName|attr }}{% endif %}">{{ 'Change'|xlt }}</button>
+                        <form method="post" class="d-inline js-payer-remove" onsubmit="return top.restoreSession()">
+                            {{ csrfToken('default', 'csrf_token_form') }}
+                            <input type="hidden" name="action" value="remove" />
+                            <input type="hidden" name="rrmc_code" value="{{ code.rrmcCode|attr }}" />
+                            <button type="submit" class="btn btn-sm btn-danger">{{ 'Remove'|xlt }}</button>
+                        </form>
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+<script>
+    (function () {
+        const code = document.getElementById('payerCode');
+        const company = document.getElementById('payerCompany');
+        document.querySelectorAll('.js-payer-pick').forEach(function (button) {
+            button.addEventListener('click', function (event) {
+                event.preventDefault();
+                code.value = button.dataset.code || '';
+                company.value = button.dataset.company || '';
+                company.focus();
+                window.scrollTo(0, 0);
+            });
+        });
+        document.querySelectorAll('.js-payer-remove').forEach(function (form) {
+            form.addEventListener('submit', function (event) {
+                if (!window.confirm({{ 'Remove this code? Step 3 will list it as a bad hospital code until it has a company again.'|xlj }})) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                }
+            });
+        });
+        document.getElementById('payerFilter').addEventListener('input', function () {
+            const wanted = this.value.toLowerCase();
+            document.querySelectorAll('#payerTable tbody tr').forEach(function (row) {
+                row.style.display = row.textContent.toLowerCase().indexOf(wanted) === -1 ? 'none' : '';
+            });
+        });
+    })();
+</script>
+</body>
+</html>
