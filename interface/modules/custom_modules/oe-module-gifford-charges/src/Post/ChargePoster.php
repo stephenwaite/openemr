@@ -47,7 +47,8 @@ use Psr\Clock\ClockInterface;
  * its own encounter. The encounter keeps the first visit's number and referring provider;
  * the 837P names another visit's referring provider on that visit's service lines
  * (GiffordClaimRules). A paper claim cannot, so visits with different referring
- * providers share an encounter only when every payer is billed electronically.
+ * providers share an encounter only when the primary payer is billed electronically;
+ * a later payer's claim on paper then names the encounter's referring provider.
  *
  * A line is held when:
  * - the file's row has problems (the parser's);
@@ -94,6 +95,9 @@ final readonly class ChargePoster
 {
     /** form_encounter.external_id's width. */
     private const VISIT_NUMBER_MAX = 20;
+
+    /** PolicyRecord::$rank of the primary policy. */
+    private const PRIMARY_RANK = 1;
 
     /** The start of the problem an NCCI edit holds a line with. */
     public const CCI_PREFIX = 'NCCI:';
@@ -261,7 +265,7 @@ final readonly class ChargePoster
             $posted = $this->lines->postedVisits($patient->mrn, $dateOfService);
             $existing = $this->followedEncounter($pid, $visit, $dateOfService, $posted);
             if ($existing === null) {
-                $existing = $this->sharableEncounter($pid, $first, $placeOfService, $posted, array_values($companies));
+                $existing = $this->sharableEncounter($pid, $first, $placeOfService, $posted, $companies[self::PRIMARY_RANK] ?? null);
                 $joins = $existing !== null;
             }
         }
@@ -550,25 +554,23 @@ final readonly class ChargePoster
      * An encounter of the patient's other visits that day this visit's charges can go on:
      * every visit on it matches this one in what a claim carries once (place of service,
      * payers and member ids, authorization number, work comp, accident date), and none
-     * of its charges has been billed. The referring provider may differ when every payer
-     * is billed electronically: the 837P names it on the charge's own service line, and
-     * a paper claim has room for one. A visit whose referring provider is not an NPI
-     * shares none, so it is held on its own as before.
+     * of its charges has been billed. The referring provider may differ when the primary
+     * payer is billed electronically: the 837P names it on the charge's own service line,
+     * and a paper claim has room for one. The later payers are not asked: their claim
+     * names the encounter's referring provider when it is printed. A visit whose
+     * referring provider is not an NPI shares none, so it is held on its own as before.
      *
      * @param list<array{encounter: int, visit_number: string, raw: array<string, string>}> $posted the patient's posted visits that day
-     * @param list<int> $companies the visit's insurance companies
+     * @param ?int $primaryCompany the insurance company of the visit's primary policy
      * @return ?array{encounter: int, pos_code: ?string}
      */
-    private function sharableEncounter(int $pid, ParsedRow $first, ?string $placeOfService, array $posted, array $companies): ?array
+    private function sharableEncounter(int $pid, ParsedRow $first, ?string $placeOfService, array $posted, ?int $primaryCompany): ?array
     {
         $visit = self::encounterOf($first);
         if ($placeOfService === null || !self::isNpi($visit->referringNpi)) {
             return null;
         }
-        $onPaper = false;
-        foreach ($companies as $companyId) {
-            $onPaper = $onPaper || !$this->site->isElectronic($companyId);
-        }
+        $onPaper = $primaryCompany !== null && !$this->site->isElectronic($primaryCompany);
         $rows = [];
         foreach ($posted as $other) {
             $rows[$other['encounter']][] = $other['raw'];

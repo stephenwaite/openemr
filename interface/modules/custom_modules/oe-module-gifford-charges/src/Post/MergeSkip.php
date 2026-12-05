@@ -29,7 +29,7 @@ enum MergeSkip: string
     case NoReferrer = 'the file names no referring provider (NPI) for it';
     case ReferrerChanged = 'its referring provider is not the one the file names: a person changed it';
     case OrdererChanged = 'its ordering provider is not its referring provider: a person set it';
-    case PaperReferrers = 'a payer is billed on paper and the referring providers differ';
+    case PaperReferrers = 'the primary payer is billed on paper and the referring providers differ';
     case BillingOptions = 'the Misc Billing Options of the two encounters differ';
     case TooManyDiagnoses = 'together they have more diagnoses than a claim takes';
 }

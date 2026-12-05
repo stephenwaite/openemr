@@ -25,8 +25,8 @@ use OpenEMR\Common\Database\QueryUtils;
  * every Gifford visit number got its own, so a patient seen twice in a day has two claims.
  * This is the one-time repair for those not yet billed, by the same rule: the visits agree
  * in what a claim carries once, no charge of either encounter is billed, each visit's
- * referring provider is an NPI, and the referring providers are the same unless every
- * payer is billed electronically.
+ * referring provider is an NPI, and the referring providers are the same unless the
+ * primary payer is billed electronically.
  *
  * A merge moves the later encounter's charges, measure codes and the diagnoses the earlier
  * one lacks onto the earlier one, points the Gifford lines there, and deletes the emptied
@@ -44,8 +44,6 @@ final readonly class SameDayMerger
 
     /** Columns of form_misc_billing_options that say whose form it is, not what it says. */
     private const FORM_IDENTITY = ['id', 'date', 'pid', 'user', 'groupname', 'authorized', 'activity', 'encounter'];
-
-    private const POLICY_TYPES = ['primary', 'secondary', 'tertiary'];
 
     public function __construct(
         private ChargeLineRepository $lines = new ChargeLineRepository(),
@@ -216,10 +214,8 @@ final readonly class SameDayMerger
         if ($ordererId > 0 && $ordererId !== $referrerId) {
             return MergeSkip::OrdererChanged;
         }
-        $onPaper = false;
-        foreach ($this->payersOn($pid, $day) as $companyId) {
-            $onPaper = $onPaper || !$this->site->isElectronic($companyId);
-        }
+        $primaryCompany = $this->primaryPayerOn($pid, $day);
+        $onPaper = $primaryCompany !== null && !$this->site->isElectronic($primaryCompany);
         // A paper claim has room for one referring provider.
         $named = $referrers;
         foreach ($ontoRows as $other) {
@@ -351,28 +347,20 @@ final readonly class SameDayMerger
     }
 
     /**
-     * The insurance companies of the patient's policies in effect that day.
-     *
-     * @return list<int>
+     * The insurance company of the patient's primary policy in effect that day.
      */
-    private function payersOn(int $pid, \DateTimeImmutable $day): array
+    private function primaryPayerOn(int $pid, \DateTimeImmutable $day): ?int
     {
         $date = $day->format('Y-m-d');
-        $companies = [];
-        foreach (self::POLICY_TYPES as $type) {
-            $provider = QueryUtils::fetchSingleValue(
-                'SELECT `provider` FROM `insurance_data` WHERE `pid` = ? AND `type` = ?'
-                . ' AND (`date` IS NULL OR `date` <= ?) AND (`date_end` IS NULL OR `date_end` >= ?)'
-                . ' ORDER BY `date` DESC LIMIT 1',
-                'provider',
-                [$pid, $type, $date, $date]
-            );
-            if (self::int($provider) > 0) {
-                $companies[] = self::int($provider);
-            }
-        }
+        $provider = self::int(QueryUtils::fetchSingleValue(
+            "SELECT `provider` FROM `insurance_data` WHERE `pid` = ? AND `type` = 'primary'"
+            . ' AND (`date` IS NULL OR `date` <= ?) AND (`date_end` IS NULL OR `date_end` >= ?)'
+            . ' ORDER BY `date` DESC LIMIT 1',
+            'provider',
+            [$pid, $date, $date]
+        ));
 
-        return $companies;
+        return $provider > 0 ? $provider : null;
     }
 
     private function npiOf(int $userId): string
