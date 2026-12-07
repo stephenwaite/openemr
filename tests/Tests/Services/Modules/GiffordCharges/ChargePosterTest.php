@@ -820,6 +820,36 @@ class ChargePosterTest extends TestCase
         $this->assertSame('posted', $this->line($third)['status']);
     }
 
+    public function testAMedicareSupplementSentAsPrimaryWaitsThenPostsWithMedicareFirst(): void
+    {
+        $medicare = $this->paperPayer();
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 2 WHERE `id` = ?', [$this->paperCompanyId]);
+        $supplement = ['ins1_member_id' => 'ZIBV' . $this->token];
+        [$line] = $this->stage([$this->row($supplement + self::policy(2, $medicare))]);
+
+        $this->assertSame(0, $this->post()->posted);
+        $this->assertSame('held', self::text($this->line($line)['status']));
+        $this->assertSame(
+            ['supplement first: ' . $this->payer . ' member ZIBV' . $this->token . ' (TEST PAYER) is a Medicare supplement sent as the primary,'
+                . ' with Medicare (' . $medicare . ') as payer 2; post it anyway to post it with Medicare first, or skip it'],
+            $this->problems($line)
+        );
+        $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
+        $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $line));
+        $this->assertTrue($held[0]->supplementFirst, 'the review page offers Post it');
+
+        $this->assertTrue($review->release($line, new \DateTimeImmutable(self::NOW)));
+        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame(
+            [['primary', (string) $this->paperCompanyId, '38092'], ['secondary', (string) $this->companyId, 'ZIBV' . $this->token]],
+            array_map(static fn (array $r): array => array_values(array_map(self::text(...), $r)), QueryUtils::fetchRecords(
+                "SELECT `type`, `provider`, `policy_number` FROM `insurance_data` WHERE `pid` = ? AND `provider` NOT IN ('', '0') ORDER BY `type`",
+                [$this->line($line)['pid']]
+            )),
+            'Medicare first, the supplement second'
+        );
+    }
+
     public function testTheClaimNamesAJoinedVisitsProvidersOnItsOwnLines(): void
     {
         $this->billElectronically();

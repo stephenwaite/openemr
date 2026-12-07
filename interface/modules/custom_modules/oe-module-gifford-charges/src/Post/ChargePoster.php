@@ -243,10 +243,22 @@ final readonly class ChargePoster
         $visitAuthorized = PriorAuthorization::forForm($visit->authorizationNumber) !== ''
             || ($pid !== null && $existing !== null && $this->site->hasPriorAuthorization($pid, $existing['encounter']));
 
+        // A Medicare supplement sent as the primary: a line a person posted anyway posts with
+        // Medicare first.
+        $policies = $first->policies;
+        $isMedicare = function (PolicyRecord $p): bool {
+            $companyId = $this->payers->insuranceCompanyId($p->payerMnemonic);
+            return $companyId !== null && $this->site->isMedicare($companyId);
+        };
+        $supplementFirst = SupplementFirst::problem($policies, $isMedicare);
+        if ($supplementFirst !== null && array_filter($group, static fn (array $g): bool => $g['line']->released) !== []) {
+            $policies = SupplementFirst::medicareFirst($policies, $isMedicare);
+        }
+
         // Problems that hold every line of the visit.
         $visitProblems = [];
         $companies = [];
-        foreach ($first->policies as $policy) {
+        foreach ($policies as $policy) {
             $companyId = $this->payers->insuranceCompanyId($policy->payerMnemonic);
             if (GenericPayers::holds($policy->payerMnemonic)) {
                 // Whatever the mnemonic is mapped to: the company a person chose for this policy.
@@ -307,7 +319,7 @@ final readonly class ChargePoster
         $age = MeasureRules::ageOn($patient->dateOfBirth, $dateOfService);
         $primaryMnemonic = '';
         $primaryMemberId = '';
-        foreach ($first->policies as $policy) {
+        foreach ($policies as $policy) {
             if ($policy->rank === 1) {
                 $primaryMnemonic = $policy->payerMnemonic;
                 $primaryMemberId = $policy->memberId;
@@ -322,6 +334,9 @@ final readonly class ChargePoster
             $providerId = $this->site->findRenderingProvider(self::encounterOf($parsed)->renderingNpi);
             if ($providerId === null) {
                 $problems[] = sprintf('rendering NPI %s is not a provider on this site', self::encounterOf($parsed)->renderingNpi);
+            }
+            if ($supplementFirst !== null && !$line->released) {
+                $problems[] = $supplementFirst;
             }
             // The referring provider is set when the encounter is created, from the file.
             if ($existing === null && !$line->released && !self::isNpi($visit->referringNpi)) {
@@ -513,7 +528,7 @@ final readonly class ChargePoster
         $latest = $pid === null ? null : $this->lines->latestPostedDate($patient->mrn);
         $newest = $latest === null || $dateOfService >= $latest;
 
-        QueryUtils::inTransaction(function () use ($ready, $first, $patient, $visit, $dateOfService, $companies, $pid, $existing, $placeOfService, $settings, $now, $result, $newest, $primaryMnemonic, $authorized, $joins): void {
+        QueryUtils::inTransaction(function () use ($ready, $first, $policies, $patient, $visit, $dateOfService, $companies, $pid, $existing, $placeOfService, $settings, $now, $result, $newest, $primaryMnemonic, $authorized, $joins): void {
             if ($pid === null) {
                 $pid = $this->site->createPatient($patient);
                 $result->patientsCreated++;
@@ -523,7 +538,7 @@ final readonly class ChargePoster
             }
             $primaryClaimType = isset($companies[1]) ? $this->site->claimType($companies[1]) : '';
             $accident = AccidentOptions::forVisit($visit, $primaryClaimType);
-            foreach ($first->policies as $policy) {
+            foreach ($policies as $policy) {
                 $this->site->ensurePolicy($pid, $policy, $companies[$policy->rank], $patient, $dateOfService);
                 // Medicare behind another payer: the claim must say why it is not primary.
                 if ($policy->rank > 1 && SecondaryMedicareType::isMedicare($this->site->claimType($companies[$policy->rank]))) {

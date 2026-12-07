@@ -178,7 +178,7 @@
                             <input type="hidden" name="line_id" value="{{ line.id|attr }}" />
                             <button type="submit" class="btn btn-sm btn-secondary text-nowrap" title="{{ 'It was a distinct service: another session or site'|xla }}">{{ 'Post with 59'|xlt }}</button>
                         </form>
-                    {% elseif (line.correction or line.cci or line.referrer or line.accident or line.priorApproval or line.lifetime) and not line.released %}
+                    {% elseif (line.correction or line.cci or line.referrer or line.accident or line.priorApproval or line.lifetime or line.supplementFirst) and not line.released %}
                         <form method="post" class="mb-1" onsubmit="return top.restoreSession()">
                             {{ csrfToken('default', 'csrf_token_form') }}
                             <input type="hidden" name="form_action" value="release" />
