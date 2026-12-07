@@ -712,7 +712,7 @@ class ChargePosterTest extends TestCase
         $lists = new ExamLists();
         [$examId] = $lists->addExam('Once ' . $this->token, $this->bareCode, 7, new \DateTimeImmutable(self::NOW));
         $this->assertIsInt($examId);
-        $this->assertSame([], $lists->setRules($examId, '', '', true, 7, new \DateTimeImmutable(self::NOW)));
+        $this->assertSame([], $lists->setRules($examId, '', '', true, false, 7, new \DateTimeImmutable(self::NOW)));
         $otherDay = static fn (string $visit, string $day, string $accession): array => [
             'encounter_num' => $visit, 'chg_dos' => $day, 'enc_admit_date' => $day, 'chg_accession' => $accession,
         ];

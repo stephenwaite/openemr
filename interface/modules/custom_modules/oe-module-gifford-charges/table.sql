@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS `gifford_dx_exam` (
     `requires` VARCHAR(255) NOT NULL DEFAULT '' COMMENT 'comma list of codes (no dot) a charge needs, every one of them',
     `requires_one_of` VARCHAR(1000) NOT NULL DEFAULT '' COMMENT 'comma list of codes (no dot) a charge needs at least one of',
     `once_per_lifetime` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: Medicare pays one of the exam per patient, ever',
+    `not_enforced` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: the list is guidance only, Medicare pays without it: no charge waits for it',
     `updated_by` INT NULL COMMENT 'users.id',
     `updated_at` DATETIME NOT NULL,
     PRIMARY KEY (`id`),
@@ -206,6 +207,10 @@ ALTER TABLE `gifford_dx_exam` ADD COLUMN `requires_one_of` VARCHAR(1000) NOT NUL
 
 #IfMissingColumn gifford_dx_exam once_per_lifetime
 ALTER TABLE `gifford_dx_exam` ADD COLUMN `once_per_lifetime` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: Medicare pays one of the exam per patient, ever' AFTER `requires_one_of`;
+#EndIf
+
+#IfMissingColumn gifford_dx_exam not_enforced
+ALTER TABLE `gifford_dx_exam` ADD COLUMN `not_enforced` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: the list is guidance only, Medicare pays without it: no charge waits for it' AFTER `once_per_lifetime`;
 #EndIf
 
 #IfMissingColumn gifford_dx_exam_code only_cpts

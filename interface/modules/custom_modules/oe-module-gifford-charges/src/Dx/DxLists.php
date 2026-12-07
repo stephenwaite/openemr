@@ -24,7 +24,7 @@ final readonly class DxLists
     /**
      * @param array<string, true> $notPrimary
      * @param array<string, true> $unspecified
-     * @param array<string, array{name: string, codes: array<string, true>, ranges: list<array{string, string}>, only: array<string, list<string>>, requires: list<string>, oneOf: list<string>}> $exams by CPT code
+     * @param array<string, array{name: string, codes: array<string, true>, ranges: list<array{string, string}>, only: array<string, list<string>>, requires: list<string>, oneOf: list<string>, notEnforced: bool}> $exams by CPT code
      */
     private function __construct(
         private array $notPrimary,
@@ -85,6 +85,7 @@ final readonly class DxLists
                 'only' => $only,
                 'requires' => array_keys($set($exam['requires'] ?? null)),
                 'oneOf' => array_keys($set($exam['requires_one_of'] ?? null)),
+                'notEnforced' => ($exam['not_enforced'] ?? false) === true,
             ];
             foreach (is_array($exam['cpts'] ?? null) ? $exam['cpts'] : [] as $cpt) {
                 if (is_string($cpt) || is_int($cpt)) {
@@ -175,16 +176,17 @@ final readonly class DxLists
     }
 
     /**
-     * The first of these CPT codes that has an exam, with the exam.
+     * The first of these CPT codes that has an exam, with the exam. An exam marked not
+     * enforced (Medicare pays without its list) is passed over: it holds no charge.
      *
      * @param list<string> $cpts
-     * @return ?array{string, array{name: string, codes: array<string, true>, ranges: list<array{string, string}>, only: array<string, list<string>>, requires: list<string>, oneOf: list<string>}}
+     * @return ?array{string, array{name: string, codes: array<string, true>, ranges: list<array{string, string}>, only: array<string, list<string>>, requires: list<string>, oneOf: list<string>, notEnforced: bool}}
      */
     private function examFor(array $cpts): ?array
     {
         foreach ($cpts as $cpt) {
             $exam = $this->exams['c' . $cpt] ?? null;
-            if ($exam !== null) {
+            if ($exam !== null && !$exam['notEnforced']) {
                 return [(string) $cpt, $exam];
             }
         }
