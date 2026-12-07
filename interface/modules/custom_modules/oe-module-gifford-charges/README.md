@@ -145,6 +145,13 @@ in one transaction:
   without one and a person adds the number on the encounter's Misc Billing Options (add the
   form when the encounter has none) before the claim goes. The visit's other lines post
   meanwhile.
+- **Medicare supplement sent as primary:** BCBSVT's Medicare supplement members have a
+  member id starting `ZIBV`, and a supplement pays after Medicare. A visit whose primary
+  policy has one is held ("supplement first:"), saying where Medicare is in the file. When
+  the file sent Medicare too (an insurance company of type Medicare Part B), **Post it**
+  posts the visit with Medicare as primary and the supplement in Medicare's place. When it
+  did not, **Post it** posts it as sent, and a person adds Medicare ahead of it on the
+  patient's insurance. Tell Gifford, so their registration is corrected.
 - **Ordering provider (Act 111):** BCBSVT tells a claim Act 111 covers by the ordering
   provider on its service lines. So when a charge on the prior approval list posts for a
   visit with no authorization number and a BCBSVT primary payer other than `BCBSVTADV`

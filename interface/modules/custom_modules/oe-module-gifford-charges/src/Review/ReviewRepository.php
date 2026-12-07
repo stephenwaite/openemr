@@ -23,6 +23,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\GenericPayers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\HoldCodes;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SupplementFirst;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\LineStatus;
 use OpenEMR\Common\Database\QueryUtils;
@@ -147,6 +148,7 @@ final readonly class ReviewRepository
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, BcbsvtPriorApproval::PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::CCI_PAIR_PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::LIFETIME_PREFIX)) !== [],
+                array_filter($problems, static fn (string $p): bool => str_starts_with($p, SupplementFirst::PREFIX)) !== [],
             );
         }
 
