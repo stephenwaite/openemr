@@ -73,7 +73,7 @@ if ($request->isMethod('POST')) {
             $requires = $form->getString('requires');
             $oneOf = $form->getString('requires_one_of');
             $invalid = (new DxRepository())->invalidCodes([...ExamLists::singleCodes($requires), ...ExamLists::singleCodes($oneOf)]);
-            $errors = $lists->setRules($examId, $requires, $oneOf, $form->getBoolean('once_per_lifetime'), $userId, $clock->now(), $invalid);
+            $errors = $lists->setRules($examId, $requires, $oneOf, $form->getBoolean('once_per_lifetime'), $form->getBoolean('not_enforced'), $userId, $clock->now(), $invalid);
             $done = xl('Rules saved.');
             if ($errors !== []) {
                 $entered['requires'] = $requires;

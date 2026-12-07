@@ -27,7 +27,7 @@
                 <td class="text-right">{{ row.codes|text }}</td>
                 <td class="text-right">{{ row.ranges|text }}</td>
                 <td class="text-right">{{ row.notes|text }}</td>
-                <td>{% if row.rules %}{{ 'yes'|xlt }}{% endif %}</td>
+                <td>{% if row.rules %}{{ 'yes'|xlt }}{% endif %}{% if row.notEnforced %}{% if row.rules %}, {% endif %}{{ 'not enforced'|xlt }}{% endif %}</td>
             </tr>
         {% else %}
             <tr><td colspan="6" class="text-muted">{{ 'No lists yet. They are loaded once from the coders\' workbook with gifford:dx-lists-import.'|xlt }}</td></tr>
@@ -72,6 +72,7 @@
             <input type="text" id="requires_one_of" name="requires_one_of" class="form-control form-control-sm flex-fill" value="{{ (entered.requires_one_of ?? exam.requiresOneOf|join(' '))|attr }}" placeholder="{{ 'e.g. Z87.891 F17.210 Z84.89'|xla }}" />
         </div>
         <label class="mr-3"><input type="checkbox" name="once_per_lifetime" value="1" class="mr-1"{% if exam.oncePerLifetime %} checked{% endif %} />{{ 'Medicare pays it once per patient'|xlt }}</label>
+        <label class="mr-3" title="{{ 'No Medicare billing article limits this exam by diagnosis and the remits show Medicare paying without these codes. The list stays as guidance for the coders and the model; no charge waits for it.'|xla }}"><input type="checkbox" name="not_enforced" value="1" class="mr-1"{% if exam.notEnforced %} checked{% endif %} />{{ 'Not enforced: Medicare pays without the list'|xlt }}</label>
         <button type="submit" class="btn btn-secondary btn-sm">{{ 'Save rules'|xlt }}</button>
     </form>
 

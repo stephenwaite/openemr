@@ -74,6 +74,7 @@ class ExamListsTest extends TestCase
             'requires' => [],
             'requires_one_of' => [],
             'once_per_lifetime' => false,
+            'not_enforced' => false,
             'notes' => ['Use R09.89 for carotid bruit'],
         ],
         [
@@ -85,6 +86,7 @@ class ExamListsTest extends TestCase
             'requires' => [],
             'requires_one_of' => [],
             'once_per_lifetime' => false,
+            'not_enforced' => false,
             'notes' => [],
         ],
         [
@@ -96,6 +98,7 @@ class ExamListsTest extends TestCase
             'requires' => [],
             'requires_one_of' => [],
             'once_per_lifetime' => false,
+            'not_enforced' => false,
             'notes' => ['*C77.3 and K40.00 are only payable for CPT code 76882.'],
         ],
     ];
@@ -150,7 +153,7 @@ class ExamListsTest extends TestCase
 
         // The file written out loads back as it is, rules and all.
         $exam = $this->examId('76881-76882');
-        $this->assertSame([], $this->lists->setRules($exam, 'M25.51', 'C77.3 K40.00', true, 7, self::now()));
+        $this->assertSame([], $this->lists->setRules($exam, 'M25.51', 'C77.3 K40.00', true, false, 7, self::now()));
         $before = $this->lists->export(self::now());
         $this->assertIsArray($before);
         $this->assertSame(0, $this->lists->import($before, true, 'out.json', 7, self::now())['unconverted']);
@@ -226,7 +229,7 @@ class ExamListsTest extends TestCase
         $this->assertNotNull($exam);
         $this->assertSame(['Z87.891', 'F17.211', 'F17.213'], array_column($exam['codes'], 'code'));
         $this->assertSame([], $exam['ranges']);
-        $this->assertSame([['id' => $examId, 'name' => 'Extremity US', 'cpts' => ['76881', '76882'], 'codes' => 3, 'ranges' => 0, 'notes' => 0, 'rules' => true]], $this->lists->exams());
+        $this->assertSame([['id' => $examId, 'name' => 'Extremity US', 'cpts' => ['76881', '76882'], 'codes' => 3, 'ranges' => 0, 'notes' => 0, 'rules' => true, 'notEnforced' => false]], $this->lists->exams());
     }
 
     public function testNotesAreAddedAndRemoved(): void
@@ -284,7 +287,7 @@ class ExamListsTest extends TestCase
         $this->assertSame(
             [
                 'name' => 'LD CT lung screen', 'cpts' => ['71271'], 'codes' => ['Z87891'], 'ranges' => [['F17210', 'F17219']], 'only' => [],
-                'requires' => [], 'requires_one_of' => [], 'once_per_lifetime' => false, 'notes' => ['Use Z87.891 or F17.21- for a low dose CT lung screen.'],
+                'requires' => [], 'requires_one_of' => [], 'once_per_lifetime' => false, 'not_enforced' => false, 'notes' => ['Use Z87.891 or F17.21- for a low dose CT lung screen.'],
             ],
             self::exam($out, 'LD CT lung screen')
         );
@@ -299,7 +302,7 @@ class ExamListsTest extends TestCase
         [$aaa] = $this->lists->addExam('AAA screen', '76706', 7, self::now());
         $this->assertIsInt($aaa);
         $this->lists->addCodes($aaa, 'Z13.6 Z84.89 Z87.891 F17.210', '', 7, self::now());
-        $this->assertSame([], $this->lists->setRules($aaa, 'z13.6', 'Z87.891, F17.210 Z84.89', true, 7, self::now()));
+        $this->assertSame([], $this->lists->setRules($aaa, 'z13.6', 'Z87.891, F17.210 Z84.89', true, false, 7, self::now()));
 
         $exam = $this->lists->exam($aaa);
         $this->assertNotNull($exam);
@@ -319,12 +322,49 @@ class ExamListsTest extends TestCase
         // What is wrong is not saved; empty lists clear the rules.
         $this->assertSame(
             ['a required code is a single code, not a range', 'Z13.60 is not a code valid for billing'],
-            $this->lists->setRules($aaa, 'Z13.60', 'F17.210 - F17.219', false, 7, self::now(), ['Z13.60'])
+            $this->lists->setRules($aaa, 'Z13.60', 'F17.210 - F17.219', false, false, 7, self::now(), ['Z13.60'])
         );
-        $this->assertSame(['that exam is not on file'], $this->lists->setRules($aaa + 1000, '', '', false, 7, self::now()));
-        $this->assertSame([], $this->lists->setRules($aaa, ' ', '', false, 7, self::now()));
+        $this->assertSame(['that exam is not on file'], $this->lists->setRules($aaa + 1000, '', '', false, false, 7, self::now()));
+        $this->assertSame([], $this->lists->setRules($aaa, ' ', '', false, false, 7, self::now()));
         $this->assertSame([[], [], false], [$this->lists->exam($aaa)['requires'] ?? null, $this->lists->exam($aaa)['requiresOneOf'] ?? null, $this->lists->exam($aaa)['oncePerLifetime'] ?? null]);
         $this->assertSame([], $this->lists->oncePerLifetime());
+    }
+
+    public function testAnExamNotEnforcedKeepsItsListButHoldsNoCharge(): void
+    {
+        // 70471: no Vermont billing article, and Medicare paid R42 on it (remits, 2026-12-07).
+        [$exam] = $this->lists->addExam('70471', '70471', 7, self::now());
+        $this->assertIsInt($exam);
+        $this->lists->addCodes($exam, 'I63.9 G45.9', '', 7, self::now());
+        $this->lists->import(['not_primary' => [], 'unspecified' => [], 'quick_pick' => [], 'exams' => []], false, 'parts.json', 7, self::now());
+
+        $out = $this->lists->export(self::now());
+        $this->assertIsArray($out);
+        $this->assertSame('no code on the Medicare list for the exam', DxLists::fromArray($out)->examProblem(['70471'], ['R42']), 'enforced until marked');
+
+        $this->assertSame([], $this->lists->setRules($exam, '', '', false, true, 7, self::now()));
+        $this->assertTrue($this->lists->exam($exam)['notEnforced'] ?? null);
+        $summary = array_values(array_filter($this->lists->exams(), static fn (array $e): bool => $e['id'] === $exam));
+        $this->assertTrue($summary[0]['notEnforced'] ?? null, 'the list of exams says so');
+
+        $out = $this->lists->export(self::now());
+        $this->assertIsArray($out);
+        $this->assertIsArray($out['exams']);
+        $written = array_values(array_filter($out['exams'], static fn (mixed $e): bool => is_array($e) && ($e['name'] ?? null) === '70471'));
+        $this->assertIsArray($written[0] ?? null);
+        $this->assertSame([true, ['I639', 'G459']], [$written[0]['not_enforced'] ?? null, $written[0]['codes'] ?? null], 'the list is still written out');
+        $check = DxLists::fromArray($out);
+        $this->assertNull($check->examProblem(['70471'], ['R42']));
+        $this->assertNull($check->supportsExam(['70471'], ['R42']), 'checked as an exam with no list');
+
+        // The flag goes through a load of the file it was written to.
+        $this->lists->import($out, true, 'again.json', 7, self::now());
+        $this->assertTrue($this->lists->exam($this->examId('70471'))['notEnforced'] ?? null);
+
+        $this->assertSame([], $this->lists->setRules($this->examId('70471'), '', '', false, false, 7, self::now()));
+        $out = $this->lists->export(self::now());
+        $this->assertIsArray($out);
+        $this->assertSame('no code on the Medicare list for the exam', DxLists::fromArray($out)->examProblem(['70471'], ['R42']), 'enforced again once cleared');
     }
 
     private function examId(string $name): int

@@ -39,12 +39,12 @@ final readonly class ExamLists
     /**
      * The exams, in the order they were added.
      *
-     * @return list<array{id: int, name: string, cpts: list<string>, codes: int, ranges: int, notes: int, rules: bool}>
+     * @return list<array{id: int, name: string, cpts: list<string>, codes: int, ranges: int, notes: int, rules: bool, notEnforced: bool}>
      */
     public function exams(): array
     {
         $rows = QueryUtils::fetchRecords(
-            'SELECT e.`id`, e.`name`, e.`cpts`, e.`requires`, e.`requires_one_of`, e.`once_per_lifetime`,'
+            'SELECT e.`id`, e.`name`, e.`cpts`, e.`requires`, e.`requires_one_of`, e.`once_per_lifetime`, e.`not_enforced`,'
             . " (SELECT COUNT(*) FROM `gifford_dx_exam_code` AS c WHERE c.`exam_id` = e.`id` AND c.`only_cpts` <> '') AS `limited`,"
             . " (SELECT COUNT(*) FROM `gifford_dx_exam_code` AS c WHERE c.`exam_id` = e.`id` AND c.`code_to` = '') AS `codes`,"
             . " (SELECT COUNT(*) FROM `gifford_dx_exam_code` AS c WHERE c.`exam_id` = e.`id` AND c.`code_to` <> '') AS `ranges`,"
@@ -62,6 +62,7 @@ final readonly class ExamLists
                 'notes' => self::int($row['notes'] ?? null),
                 'rules' => self::text($row['requires'] ?? null) !== '' || self::text($row['requires_one_of'] ?? null) !== ''
                     || self::int($row['once_per_lifetime'] ?? null) === 1 || self::int($row['limited'] ?? null) > 0,
+                'notEnforced' => self::int($row['not_enforced'] ?? null) === 1,
             ];
         }
 
@@ -71,12 +72,12 @@ final readonly class ExamLists
     /**
      * One exam with its codes, ranges and notes; null when there is none with that id.
      *
-     * @return ?array{id: int, name: string, cpts: list<string>, requires: list<string>, requiresOneOf: list<string>, oncePerLifetime: bool, codes: list<array{id: int, code: string, only: list<string>}>, ranges: list<array{id: int, from: string, to: string, only: list<string>}>, notes: list<array{id: int, note: string}>}
+     * @return ?array{id: int, name: string, cpts: list<string>, requires: list<string>, requiresOneOf: list<string>, oncePerLifetime: bool, notEnforced: bool, codes: list<array{id: int, code: string, only: list<string>}>, ranges: list<array{id: int, from: string, to: string, only: list<string>}>, notes: list<array{id: int, note: string}>}
      */
     public function exam(int $id): ?array
     {
         $exam = QueryUtils::querySingleRow(
-            'SELECT `id`, `name`, `cpts`, `requires`, `requires_one_of`, `once_per_lifetime` FROM `gifford_dx_exam` WHERE `id` = ?',
+            'SELECT `id`, `name`, `cpts`, `requires`, `requires_one_of`, `once_per_lifetime`, `not_enforced` FROM `gifford_dx_exam` WHERE `id` = ?',
             [$id]
         );
         if (!is_array($exam)) {
@@ -105,6 +106,7 @@ final readonly class ExamLists
             'requires' => array_map(self::dotted(...), self::splitCpts(self::text($exam['requires'] ?? null))),
             'requiresOneOf' => array_map(self::dotted(...), self::splitCpts(self::text($exam['requires_one_of'] ?? null))),
             'oncePerLifetime' => self::int($exam['once_per_lifetime'] ?? null) === 1,
+            'notEnforced' => self::int($exam['not_enforced'] ?? null) === 1,
             'codes' => $codes,
             'ranges' => $ranges,
             'notes' => $notes,
@@ -226,7 +228,7 @@ final readonly class ExamLists
      * @param list<string> $invalid the codes among them that are not valid for coding (DxRepository::invalidCodes())
      * @return list<string> what is wrong; [] when saved
      */
-    public function setRules(int $examId, string $requires, string $requiresOneOf, bool $oncePerLifetime, int $userId, \DateTimeImmutable $at, array $invalid = []): array
+    public function setRules(int $examId, string $requires, string $requiresOneOf, bool $oncePerLifetime, bool $notEnforced, int $userId, \DateTimeImmutable $at, array $invalid = []): array
     {
         [$all, $allRanges, $errors] = self::parseCodes($requires);
         [$any, $anyRanges, $anyErrors] = self::parseCodes($requiresOneOf);
@@ -249,8 +251,8 @@ final readonly class ExamLists
             return array_values(array_unique($errors));
         }
         QueryUtils::sqlStatementThrowException(
-            'UPDATE `gifford_dx_exam` SET `requires` = ?, `requires_one_of` = ?, `once_per_lifetime` = ?, `updated_by` = ?, `updated_at` = ? WHERE `id` = ?',
-            [implode(',', $all), implode(',', $any), $oncePerLifetime ? 1 : 0, $userId, $at->format('Y-m-d H:i:s'), $examId]
+            'UPDATE `gifford_dx_exam` SET `requires` = ?, `requires_one_of` = ?, `once_per_lifetime` = ?, `not_enforced` = ?, `updated_by` = ?, `updated_at` = ? WHERE `id` = ?',
+            [implode(',', $all), implode(',', $any), $oncePerLifetime ? 1 : 0, $notEnforced ? 1 : 0, $userId, $at->format('Y-m-d H:i:s'), $examId]
         );
 
         return [];
@@ -356,8 +358,8 @@ final readonly class ExamLists
                     static fn (string $c): bool => $c !== ''
                 ));
                 $examId = QueryUtils::sqlInsert(
-                    'INSERT INTO `gifford_dx_exam` (`name`, `cpts`, `requires`, `requires_one_of`, `once_per_lifetime`, `updated_by`, `updated_at`) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                    [$exam['name'], implode(',', $cpts), implode(',', $list('requires')), implode(',', $list('requires_one_of')), ($exam['once_per_lifetime'] ?? false) === true ? 1 : 0, $userId, $when]
+                    'INSERT INTO `gifford_dx_exam` (`name`, `cpts`, `requires`, `requires_one_of`, `once_per_lifetime`, `not_enforced`, `updated_by`, `updated_at`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                    [$exam['name'], implode(',', $cpts), implode(',', $list('requires')), implode(',', $list('requires_one_of')), ($exam['once_per_lifetime'] ?? false) === true ? 1 : 0, ($exam['not_enforced'] ?? false) === true ? 1 : 0, $userId, $when]
                 );
                 $result['exams']++;
                 $only = [];
@@ -461,6 +463,7 @@ final readonly class ExamLists
                 'requires' => array_map($plain, $exam['requires']),
                 'requires_one_of' => array_map($plain, $exam['requiresOneOf']),
                 'once_per_lifetime' => $exam['oncePerLifetime'],
+                'not_enforced' => $exam['notEnforced'],
                 'notes' => array_column($exam['notes'], 'note'),
             ];
         }
