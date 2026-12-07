@@ -61,6 +61,8 @@ final class DxRuleTest extends TestCase
             'high, unspecified, Medicaid primary' => [[['R07.9', 'high']], ['R07.9'], [], ['71046'], 'medicaid', 'GMC.CT', $c, [], ['first code is unspecified (Medicaid primary)']],
             'high, unspecified, Medicare primary: posts' => [[['R07.9', 'high']], ['R07.9'], [], ['71046'], 'medicare', 'GMC.CT', $s, ['R07.9'], []],
             'high, Medicare exam, no code on its list' => [[['M85.80', 'high']], ['M85.80'], [], ['77080'], 'medicare', 'GMC.BD', $c, [], ['no code on the Medicare list for the exam']],
+            'high, VA CCN follows the Medicare list' => [[['M85.80', 'high']], ['M85.80'], [], ['77080'], 'va ccn', 'GMC.BD', $c, [], ['no code on the Medicare list for the exam']],
+            'high, VA CCN, a code on the list' => [[['E24.3', 'high']], ['E24.3'], [], ['77080'], 'va ccn', 'GMC.BD', $s, ['E24.3'], []],
             'high, Medicare Advantage exam, a later code on its list' => [[['M85.80', 'high'], ['Z13.820', 'high']], ['M85.80'], [], ['77080'], 'medicare advantage', 'GMC.BD', $s, ['M85.80', 'Z13.820'], []],
             'high, Medicare exam, a code inside a range' => [[['E24.3', 'high']], ['E24.3'], [], ['77080'], 'medicare', 'GMC.BD', $s, ['E24.3'], []],
             'high, Medicare exam, a code under the end of a range' => [[['E24.41', 'high']], ['E24.41'], [], ['77080'], 'medicare', 'GMC.BD', $s, ['E24.41'], []],
@@ -164,6 +166,11 @@ final class DxRuleTest extends TestCase
         $this->assertSame(
             ['medicaid', 'medicare', 'medicare advantage', 'medicare advantage', 'other', 'other'],
             array_map(DxRule::payerClass(...), ['MCD-VT', 'mcr-ab', 'BCBS-MCR', 'MCR-ADV', 'BCBS', ''])
+        );
+        // VA Community Care is told by the mapped company's payer ID, whatever the mnemonic.
+        $this->assertSame(
+            ['va ccn', 'va ccn', 'other', 'other'],
+            [DxRule::payerClass('VACHOICE', 'VACCN'), DxRule::payerClass('ANYTHING', ' vaccn '), DxRule::payerClass('VACHOICE'), DxRule::payerClass('CHAMPVA', '84146')]
         );
     }
 

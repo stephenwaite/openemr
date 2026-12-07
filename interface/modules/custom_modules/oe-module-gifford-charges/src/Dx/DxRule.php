@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Dx;
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\VaCommunityCare;
+
 /**
  * The diagnoses on a Gifford claim are coded from the radiologist's report, finding first.
  * A suggestion read from the report posts without a coder when its first code is high
@@ -63,6 +65,10 @@ final class DxRule
     public const MEDICAID = 'medicaid';
     public const MEDICARE = 'medicare';
     public const MEDICARE_ADVANTAGE = 'medicare advantage';
+    /** VA Community Care: not a Medicare plan, but it follows Medicare's rules (Stephen Waite, 2026-12-07). */
+    public const VA_CCN = 'va ccn';
+    /** The payer classes held to the Medicare exam lists. */
+    public const MEDICARE_RULES = [self::MEDICARE, self::MEDICARE_ADVANTAGE, self::VA_CCN];
     public const OTHER = 'other';
 
     /**
@@ -196,7 +202,7 @@ final class DxRule
         if ($payerClass === self::MEDICAID && $lists->unspecified($first)) {
             $why[] = 'first code is unspecified (Medicaid primary)';
         }
-        $examProblem = in_array($payerClass, [self::MEDICARE, self::MEDICARE_ADVANTAGE], true) ? $lists->examProblem($cpts, $codes) : null;
+        $examProblem = in_array($payerClass, self::MEDICARE_RULES, true) ? $lists->examProblem($cpts, $codes) : null;
         if ($examProblem !== null) {
             $why[] = $examProblem;
         }
@@ -205,13 +211,18 @@ final class DxRule
     }
 
     /**
-     * Gifford's primary payer mnemonic as one of the payer classes.
+     * Gifford's primary payer as one of the payer classes: by the payer ID of the insurance
+     * company its mnemonic is mapped to for VA Community Care (as VaCommunityCare tells it,
+     * whatever Gifford's mnemonic), by the mnemonic for the rest.
+     *
+     * @param string $payerId the payer ID of the mapped insurance company; '' when not mapped
      */
-    public static function payerClass(string $mnemonic): string
+    public static function payerClass(string $mnemonic, string $payerId = ''): string
     {
         $m = strtoupper($mnemonic);
 
         return match (true) {
+            strtoupper(trim($payerId)) === VaCommunityCare::PAYER_ID => self::VA_CCN,
             str_starts_with($m, 'MCD') => self::MEDICAID,
             $m === 'MCR-AB' => self::MEDICARE,
             str_contains($m, 'MCR') => self::MEDICARE_ADVANTAGE,

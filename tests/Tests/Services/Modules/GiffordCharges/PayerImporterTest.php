@@ -21,6 +21,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerChange;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerChangeKind;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerCrosswalkException;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerImporter;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMapping;
 use Composer\Autoload\ClassLoader;
 use OpenEMR\Common\Database\QueryUtils;
@@ -139,6 +140,12 @@ class PayerImporterTest extends TestCase
         $again = $importer->apply($changes);
         $this->assertSame(['NEW' . $this->token], array_keys($again));
         $this->assertSame('FIXED', $this->company($id)['cms_id']);
+        // What the diagnosis check classes the payer by: the mapped company's payer ID as it is now.
+        $this->assertSame(['FIXED', '', ''], [
+            (new PayerMap())->payerId('opt' . $this->token),
+            (new PayerMap())->payerId('PAPER' . $this->token),
+            (new PayerMap())->payerId('NOSUCH' . $this->token),
+        ]);
     }
 
     public function testAMappedCompanyThatWasDeletedIsCreatedAgain(): void

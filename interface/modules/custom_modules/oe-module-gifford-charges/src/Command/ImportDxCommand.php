@@ -19,6 +19,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRule;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxSource;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\ExamLists;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use OpenEMR\BC\ServiceContainer;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -87,6 +88,7 @@ final class ImportDxCommand extends Command
         }
 
         $dx = new DxRepository();
+        $payers = new PayerMap();
         $now = ServiceContainer::getClock()->now();
         $source = basename($runPath, '.json');
         $counts = ['agreed' => 0, 'gifford' => 0, 'exam' => 0, 'call back' => 0, 'pending' => 0, 'already confirmed' => 0, 'not staged' => 0, 'not answered' => 0];
@@ -111,7 +113,7 @@ final class ImportDxCommand extends Command
                     DxRule::SCREENING_MAMMOGRAM, DxRule::CALL_BACK, ...array_column($suggested, 'code'), ...$staged['gifford'],
                 ]))),
                 $staged['cpts'],
-                DxRule::payerClass($staged['payer']),
+                DxRule::payerClass($staged['payer'], $payers->payerId($staged['payer'])),
                 $staged['location'],
                 $lists,
                 $dx->followsIncompleteScreening($accession, $staged['cpts'])
