@@ -22,6 +22,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\HeldLine;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReviewRepository;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\SkippedLine;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\UnmappedPayer;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\ChargeBatchRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\StagedLine;
@@ -112,6 +113,18 @@ class ReviewRepositoryTest extends TestCase
                 [$this->batchId]
             )
         );
+
+        // The skip is listed, and can be undone: the line is held again, with its problems.
+        $skipped = array_values(array_filter($review->skippedLines($now->modify('-60 days')), static fn (SkippedLine $l): bool => $l->id === $unmapped));
+        $this->assertSame([['Testpatient, Ann', 'A1' . $this->token, '2026-10-22 11:00:00']], array_map(static fn (SkippedLine $l): array => [$l->patientName, $l->accession, $l->skippedAt], $skipped));
+        $this->assertSame([], array_values(array_filter($review->skippedLines($now->modify('+1 day')), static fn (SkippedLine $l): bool => $l->id === $unmapped)), 'only skips since the time given');
+        $later = new \DateTimeImmutable('2026-10-22 12:00:00');
+        $this->assertFalse($review->unskip($correction, $later), 'a line that is not skipped is left alone');
+        $this->assertTrue($review->unskip($unmapped, $later));
+        $this->assertFalse($review->unskip($unmapped, $later), 'undone once');
+        $back = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $unmapped));
+        $this->assertCount(1, $back);
+        $this->assertSame(['payer NEW' . $this->token . ' (NEW PLAN) is not mapped to an insurance company'], $back[0]->problems);
     }
 
     public function testAnUnmappedPayerCarriesTheAddressGiffordSends(): void

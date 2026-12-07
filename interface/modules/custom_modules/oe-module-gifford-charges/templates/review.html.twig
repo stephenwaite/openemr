@@ -211,6 +211,51 @@
         </tbody>
     </table>
 {% endif %}
+
+<h5 class="mt-4">{{ 'Skipped lines, last 60 days'|xlt }}</h5>
+{% if skippedLines is empty %}
+    <p>{{ 'None.'|xlt }}</p>
+{% else %}
+    <table class="table table-sm table-bordered">
+        <thead class="thead-light">
+        <tr>
+            <th>{{ 'Skipped'|xlt }}</th>
+            <th>{{ 'File'|xlt }}</th>
+            <th>{{ 'Line'|xlt }}</th>
+            <th>{{ 'Patient'|xlt }}</th>
+            <th>{{ 'MRN'|xlt }}</th>
+            <th>{{ 'Visit'|xlt }}</th>
+            <th>{{ 'DOS'|xlt }}</th>
+            <th>{{ 'Code'|xlt }}</th>
+            <th>{{ 'Accession'|xlt }}</th>
+            <th></th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for line in skippedLines %}
+            <tr>
+                <td class="text-nowrap">{{ line.skippedAt|text }}</td>
+                <td>{{ line.fileName|text }}</td>
+                <td>{{ line.lineNumber|text }}</td>
+                <td>{{ line.patientName|text }}</td>
+                <td>{{ line.mrn|text }}</td>
+                <td>{{ line.visitNumber|text }}</td>
+                <td>{{ line.dateOfService|text }}</td>
+                <td>{{ line.code|text }}</td>
+                <td>{{ line.accession|text }}</td>
+                <td>
+                    <form method="post" class="mb-1" onsubmit="return top.restoreSession() && confirm({{ 'Undo the skip? The line goes back to Held lines.'|xlj }})">
+                        {{ csrfToken('default', 'csrf_token_form') }}
+                        <input type="hidden" name="form_action" value="unskip" />
+                        <input type="hidden" name="line_id" value="{{ line.id|attr }}" />
+                        <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap">{{ 'Undo skip'|xlt }}</button>
+                    </form>
+                </td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+{% endif %}
 </div>
 </body>
 </html>

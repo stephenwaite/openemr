@@ -104,6 +104,11 @@ if ($request->isMethod('POST')) {
                 ? ['success', xl('Line skipped; it will not be posted.')]
                 : ['warning', xl('That line is no longer held.')];
             break;
+        case 'unskip':
+            $messages[] = $review->unskip($lineId, $now)
+                ? ['success', xl('Skip undone; the line is held again.')]
+                : ['warning', xl('That line is no longer skipped.')];
+            break;
         case 'release':
             $modifier = $form->getString('add_modifier');
             if ($modifier !== '' && !in_array($modifier, ReviewRepository::REPEAT_MODIFIERS, true)) {
@@ -162,4 +167,5 @@ echo $twig->render('@gifford/review.html.twig', [
     'insuranceTypes' => $insuranceTypes,
     'partners' => $partners,
     'heldLines' => $review->heldLines(),
+    'skippedLines' => $review->skippedLines($clock->now()->modify('-60 days')),
 ]);
