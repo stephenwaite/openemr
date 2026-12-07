@@ -229,6 +229,54 @@ final readonly class ReviewRepository
     }
 
     /**
+     * Put a skipped line back to held, with the problems it was held for, so a person can
+     * release or fix it after all. Returns false when the line isn't skipped.
+     */
+    public function unskip(int $lineId, \DateTimeImmutable $at): bool
+    {
+        QueryUtils::sqlStatementThrowException(
+            'UPDATE `gifford_charge_line` SET `status` = ?, `updated_at` = ? WHERE `id` = ? AND `status` = ?',
+            [LineStatus::Held->value, $at->format('Y-m-d H:i:s'), $lineId, LineStatus::Skipped->value]
+        );
+
+        return QueryUtils::affectedRows() > 0;
+    }
+
+    /**
+     * Lines skipped since this time, the latest first.
+     *
+     * @return list<SkippedLine>
+     */
+    public function skippedLines(\DateTimeImmutable $since): array
+    {
+        $rows = QueryUtils::fetchRecords(
+            'SELECT l.`id`, l.`line_number`, l.`visit_number`, l.`mrn`, l.`accession`, l.`date_of_service`, l.`code`,'
+            . ' l.`raw_json`, l.`updated_at`, b.`file_name`'
+            . ' FROM `gifford_charge_line` AS l JOIN `gifford_charge_batch` AS b ON b.`id` = l.`batch_id`'
+            . ' WHERE l.`status` = ? AND l.`updated_at` >= ? ORDER BY l.`updated_at` DESC, l.`id` DESC',
+            [LineStatus::Skipped->value, $since->format('Y-m-d H:i:s')]
+        );
+        $lines = [];
+        foreach ($rows as $row) {
+            $raw = self::raw($row['raw_json'] ?? null);
+            $lines[] = new SkippedLine(
+                self::int($row['id'] ?? null),
+                self::text($row['file_name'] ?? null),
+                self::int($row['line_number'] ?? null),
+                trim(($raw['pat_last'] ?? '') . ', ' . ($raw['pat_first'] ?? ''), ', '),
+                self::text($row['mrn'] ?? null),
+                self::text($row['visit_number'] ?? null),
+                self::text($row['date_of_service'] ?? null),
+                self::text($row['code'] ?? null),
+                self::text($row['accession'] ?? null),
+                self::text($row['updated_at'] ?? null),
+            );
+        }
+
+        return $lines;
+    }
+
+    /**
      * Let a line held as a corrected re-send, for Gifford's GZ modifier, by an NCCI edit, for want
      * of a referring provider, an accident date or BCBSVT's authorization number, or as a repeat
      * procedure with the modifier to add (76 or 77), post on the next run. Returns false
