@@ -357,12 +357,14 @@ final readonly class DxRepository
     }
 
     /**
-     * Lines waiting for their accession's diagnoses: held for them by a posting run, or
-     * staged and not yet through one (a site that stages without posting) while the
-     * accession's diagnoses are neither agreed nor confirmed. `l` is the line, `d` its
-     * accession's gifford_dx row.
+     * Lines waiting for a coder to give their accession's diagnoses: held for them by a
+     * posting run, or staged and not yet through one (a site that stages without posting),
+     * while the accession's diagnoses are neither agreed nor confirmed. A held line a coder
+     * has confirmed stays held until the next run posts it; it no longer waits for the coder,
+     * so it leaves the page at once (shown again, its field would hold the suggestion, as if
+     * the save were lost). `l` is the line, `d` its accession's gifford_dx row.
      */
-    private const WAITING = '((l.`status` = ? AND l.`problems_json` LIKE ?)'
+    private const WAITING = '((l.`status` = ? AND l.`problems_json` LIKE ? AND (d.`status` IS NULL OR d.`status` <> ?))'
         . ' OR (l.`status` = ? AND (d.`status` IS NULL OR d.`status` = ?)))';
 
     /**
@@ -370,7 +372,7 @@ final readonly class DxRepository
      */
     private static function waitingBinds(): array
     {
-        return [LineStatus::Held->value, '%diagnosis: confirm it on Fees%', LineStatus::Staged->value, self::STATUS_PENDING];
+        return [LineStatus::Held->value, '%diagnosis: confirm it on Fees%', self::STATUS_CONFIRMED, LineStatus::Staged->value, self::STATUS_PENDING];
     }
 
     /**

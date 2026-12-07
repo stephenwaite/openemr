@@ -39,7 +39,7 @@
     <p>{{ 'None.'|xlt }}</p>
 {% endif %}
 {% for item in pending %}
-    <div class="card mb-3">
+    <div class="card mb-3" id="dx-{{ item.accession|attr }}">
         <div class="card-header py-1">
             <strong>{{ item.patientName|text }}</strong>
             <span class="ml-2">{{ 'MRN'|xlt }} {{ item.mrn|text }}</span>
@@ -90,6 +90,7 @@
                         {{ csrfToken('default', 'csrf_token_form') }}
                         <input type="hidden" name="form_action" value="confirm" />
                         <input type="hidden" name="accession" value="{{ item.accession|attr }}" />
+                        <input type="hidden" name="next_accession" value="{{ (pending[loop.index].accession ?? '')|attr }}" />
                         <label class="small font-weight-bold mb-0" for="codes-{{ loop.index|attr }}">{{ 'Diagnoses to post, in claim order'|xlt }} ({{ 'at most'|xlt }} {{ maxCodes|text }})</label>
                         <input type="text" class="form-control form-control-sm mb-1" id="codes-{{ loop.index|attr }}" name="codes" value="{{ (entered[item.accession] ?? item.suggestedCodes())|attr }}" autocomplete="off" />
                         <button type="submit" class="btn btn-sm btn-primary">{{ 'Save'|xlt }}</button>
@@ -118,5 +119,16 @@
     </div>
 {% endfor %}
 </div>
+{% if scrollTo %}
+<script>
+    // After a save the page opens at the next read (or at the same one when it was not saved).
+    (function () {
+        const card = document.getElementById('dx-' + {{ scrollTo|js_escape }});
+        if (card) {
+            card.scrollIntoView();
+        }
+    })();
+</script>
+{% endif %}
 </body>
 </html>
