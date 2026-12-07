@@ -318,7 +318,9 @@ final class ChargeRowParser
                 $problems[] = "{$prefix}member_id is empty for $mnemonic";
             }
 
-            $relationship = GiffordValues::relationship($row->get($prefix . 'relate'));
+            $relationship = MemberIsPatientPayers::covers($mnemonic)
+                ? 'self'
+                : GiffordValues::relationship($row->get($prefix . 'relate'));
             [$subscriberLast, $subscriberFirst] = GiffordValues::lastFirst($row->get($prefix . 'sub_name'));
             $subscriberDob = GiffordValues::date($row->get($prefix . 'sub_dob'));
             $subscriberSex = GiffordValues::sex($row->get($prefix . 'sub_gender'));

@@ -164,6 +164,8 @@ final class ChargeRowParserTest extends TestCase
     public function aSpouseSubscriberKeepsTheSubscriberColumns(): void
     {
         $parsed = (new ChargeRowParser())->parse(self::row([
+            'ins1_mnemonic' => 'BCBSVT',
+            'ins1_payer_name' => 'BCBS VERMONT',
             'ins1_relate' => '01',
             'ins1_sub_name' => 'Testspouse, Ed',
             'ins1_sub_dob' => '11/24/1961',
@@ -175,6 +177,30 @@ final class ChargeRowParserTest extends TestCase
         $this->assertSame(['Testspouse', 'Ed'], [$policy->subscriberLastName, $policy->subscriberFirstName]);
         $this->assertSame('1961-11-24', $policy->subscriberDateOfBirth?->format('Y-m-d'));
         $this->assertSame('Male', $policy->subscriberSex);
+    }
+
+    #[Test]
+    public function aPayerWhoseMemberIsThePatientTakesThePatientAsSubscriberWhateverTheRelationship(): void
+    {
+        foreach (['MVPVTHEX', 'CIGHLTHS', 'TUFTUSFAM', 'MCDVT'] as $mnemonic) {
+            $parsed = (new ChargeRowParser())->parse(self::row([
+                'ins1_mnemonic' => $mnemonic,
+                'ins1_relate' => '01',
+                'ins1_sub_name' => 'Testspouse, Ed',
+                'ins1_sub_dob' => '11/24/1961',
+                'ins1_sub_gender' => 'M',
+            ]));
+
+            $this->assertTrue($parsed->isImportable(), $mnemonic);
+            $policy = $parsed->policies[0];
+            $this->assertSame('self', $policy->relationship, $mnemonic);
+            $this->assertSame(
+                [self::row()->get('pat_last'), self::row()->get('pat_first')],
+                [$policy->subscriberLastName, $policy->subscriberFirstName],
+                $mnemonic
+            );
+            $this->assertSame('1970-12-15', $policy->subscriberDateOfBirth?->format('Y-m-d'), $mnemonic);
+        }
     }
 
     #[Test]
