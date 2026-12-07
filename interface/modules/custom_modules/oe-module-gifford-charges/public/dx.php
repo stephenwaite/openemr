@@ -48,6 +48,8 @@ $authUser = SessionWrapperFactory::getInstance()->getActiveSession()->get('authU
 $userId = is_numeric($authUser) ? (int) $authUser : 0;
 $messages = [];
 $entered = [];
+// The accession the page opens at after a form: the read the coder was on, or the next one.
+$scrollTo = '';
 
 if ($request->isMethod('POST')) {
     CsrfUtils::checkCsrfInput(INPUT_POST, dieOnFail: true);
@@ -60,9 +62,12 @@ if ($request->isMethod('POST')) {
             $errors = $dx->confirm($accession, $codes, $userId, $clock->now());
             if ($errors === []) {
                 $messages[] = ['success', xl('Saved. The charge posts with these diagnoses on the next run.')];
+                // Back where the coder was: the read below the one saved, which has left the list.
+                $scrollTo = $form->getString('next_accession');
             } else {
                 $messages[] = ['danger', xl('Not saved') . ': ' . implode('; ', $errors)];
                 $entered[$accession] = $codes;
+                $scrollTo = $accession;
             }
             break;
         case 'change_code':
@@ -71,6 +76,7 @@ if ($request->isMethod('POST')) {
             $messages[] = $errors === []
                 ? ['success', xl('Charge code changed. Check the diagnoses against the new code, then Save.')]
                 : ['danger', xl('Not changed') . ': ' . implode('; ', $errors)];
+            $scrollTo = $form->getString('accession');
             break;
         case 'post':
             if ($settings === null) {
@@ -104,4 +110,5 @@ echo $twig->render('@gifford/dx.html.twig', [
     'entered' => $entered,
     'tally' => $dx->tally(),
     'maxCodes' => DxRepository::MAX_CODES,
+    'scrollTo' => $scrollTo,
 ]);

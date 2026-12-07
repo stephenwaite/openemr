@@ -2008,6 +2008,10 @@ class ChargePosterTest extends TestCase
         // The coder changes the order: without dots, with a comma, in lower case.
         $this->assertSame([], $dx->confirm($accession, str_replace('.', '', $second) . ', ' . strtolower($first), 7, $now));
         $this->assertSame([$second, $first], $dx->codesFor($accession));
+        // Confirmed, the read leaves the page at once though its line stays held until the next
+        // run: listed again, it showed the suggestion and looked as if the save were lost.
+        $this->assertSame('held', $this->line($lineId)['status']);
+        $this->assertSame([], array_values(array_filter($dx->pending(), static fn ($p): bool => $p->accession === $accession)));
         // A later suggestion doesn't undo the coder.
         $this->assertFalse($dx->saveSuggestion($accession, $suggested, DxDecision::suggestion([$first, $second]), 'run-2', $now));
 
@@ -2109,9 +2113,10 @@ class ChargePosterTest extends TestCase
         // The screening code is never offered for another exam; a coder's codes are.
         $this->assertSame([[], []], array_map(static fn ($p): array => $p->sameDay, $waiting()));
         $this->assertSame([], $dx->confirm('B' . $this->token, "$knee $family", 7, $now));
-        // (B stays listed until the next posting run; its own codes are not offered to it.)
+        // B leaves the page at once, though its line stays held until the next posting run; the
+        // same-day read C is offered B's codes.
         $this->assertSame(
-            ['B' . $this->token => [], 'C' . $this->token => [['charges' => $this->code, 'codes' => "$knee $family"]]],
+            ['C' . $this->token => [['charges' => $this->code, 'codes' => "$knee $family"]]],
             array_column(array_map(static fn ($p): array => ['a' => $p->accession, 's' => $p->sameDay], $waiting()), 's', 'a')
         );
         // A second run settles nothing new and leaves the coder's accession alone.
