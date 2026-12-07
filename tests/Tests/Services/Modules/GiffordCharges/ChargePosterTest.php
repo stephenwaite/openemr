@@ -410,6 +410,32 @@ class ChargePosterTest extends TestCase
         ));
     }
 
+    public function testAnInpatientVisitGetsItsAdmissionDateOnTheClaim(): void
+    {
+        $this->billElectronically();
+        [$inpatient] = $this->stage([
+            $this->row(['chg_pos' => '21', 'enc_admit_date' => '08/18/2026', 'enc_discharge_date' => '08/22/2026']),
+        ]);
+
+        $this->post();
+
+        $line = $this->line($inpatient);
+        $this->assertSame('posted', self::text($line['status']));
+        $this->assertSame(
+            [['2026-08-18', '']],
+            array_map(static fn (array $r): array => array_values(array_map(self::text(...), $r)), QueryUtils::fetchRecords(
+                "SELECT m.`hospitalization_date_from`, COALESCE(m.`hospitalization_date_to`, '') AS hospitalization_date_to"
+                . ' FROM `forms` AS f JOIN `form_misc_billing_options` AS m ON m.`id` = f.`form_id`'
+                . " WHERE f.`encounter` = ? AND f.`formdir` = 'misc_billing_options' AND f.`deleted` = 0",
+                [$line['encounter']]
+            )),
+            'the admission date, and no discharge date: the 837P writes its qualifier as 96'
+        );
+        $segments = $this->claimSegments(self::int($line['pid']), self::int($line['encounter']));
+        $this->assertContains('DTP*435*D8*20260818', $segments);
+        $this->assertSame([], array_values(array_filter($segments, static fn (string $s): bool => str_starts_with($s, 'DTP*96*'))));
+    }
+
     public function testAVisitWithAPriorAuthorizationGetsItOnItsMiscBillingOptions(): void
     {
         [$authorized, $workComp, $tooLong] = $this->stage([

@@ -473,19 +473,27 @@ final class SiteWriter
      * The encounter's Misc Billing Options form, as a biller would fill it in: for an
      * accident claim the cause, and box 15 "Accident" (439) with the accident date when
      * the file gave one (the auto accident state stays blank: the file has none); and the
-     * prior authorization number when the file gave one.
+     * prior authorization number when the file gave one; for an inpatient visit the
+     * admission date as Hospitalization date from, which the 837P sends as DTP*435. The
+     * discharge date is left off: the 837P writes its qualifier as 96, not 096.
      *
      * @param ?AccidentOptions $accident null when the visit is not an accident claim
      * @param string $priorAuthorization '' when there is none
+     * @param ?\DateTimeImmutable $admitted the inpatient admission date; null when not inpatient
      */
-    public function addBillingOptions(int $pid, int $encounter, ?AccidentOptions $accident, string $priorAuthorization): void
-    {
+    public function addBillingOptions(
+        int $pid,
+        int $encounter,
+        ?AccidentOptions $accident,
+        string $priorAuthorization,
+        ?\DateTimeImmutable $admitted = null,
+    ): void {
         $date = $accident?->accidentDate?->format('Y-m-d');
         $formId = QueryUtils::sqlInsert(
             'INSERT INTO `form_misc_billing_options` (`date`, `pid`, `user`, `groupname`, `authorized`, `activity`,'
             . ' `employment_related`, `auto_accident`, `accident_state`, `other_accident`, `box_15_date_qual`,'
-            . ' `date_initial_treatment`, `prior_auth_number`, `encounter`)'
-            . ' VALUES (NOW(), ?, ?, \'Default\', 1, 1, ?, ?, \'\', ?, ?, ?, ?, ?)',
+            . ' `date_initial_treatment`, `prior_auth_number`, `hospitalization_date_from`, `encounter`)'
+            . ' VALUES (NOW(), ?, ?, \'Default\', 1, 1, ?, ?, \'\', ?, ?, ?, ?, ?, ?)',
             [
                 $pid,
                 self::IMPORT_USER,
@@ -495,6 +503,7 @@ final class SiteWriter
                 $date === null ? null : '439',
                 $date,
                 $priorAuthorization === '' ? null : $priorAuthorization,
+                $admitted?->format('Y-m-d'),
                 $encounter,
             ]
         );

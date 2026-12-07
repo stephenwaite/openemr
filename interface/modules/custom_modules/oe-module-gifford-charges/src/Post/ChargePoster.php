@@ -104,6 +104,9 @@ final readonly class ChargePoster
     /** PolicyRecord::$rank of the primary policy. */
     private const PRIMARY_RANK = 1;
 
+    /** Inpatient hospital: the claim needs the admission date. */
+    private const INPATIENT = '21';
+
     /** The start of the problem an NCCI edit holds a line with. */
     public const CCI_PREFIX = 'NCCI:';
 
@@ -549,11 +552,19 @@ final readonly class ChargePoster
                     : 0;
                 $encounter = $this->site->createEncounter($pid, $visit, $dateOfService, $ready[0]['providerId'], $referrer, $placeOfService, $settings);
                 $result->encountersCreated++;
-                // An accident claim needs its cause and accident date on the claim, and any
-                // claim the prior authorization number Gifford sent.
+                // An accident claim needs its cause and accident date on the claim, an
+                // inpatient claim its admission date, and any claim the prior authorization
+                // number Gifford sent.
                 $priorAuthorization = PriorAuthorization::forForm($visit->authorizationNumber);
-                if ($accident !== null || $priorAuthorization !== '') {
-                    $this->site->addBillingOptions($pid, $encounter, $accident, $priorAuthorization);
+                $inpatient = $placeOfService === self::INPATIENT;
+                if ($accident !== null || $priorAuthorization !== '' || $inpatient) {
+                    $this->site->addBillingOptions(
+                        $pid,
+                        $encounter,
+                        $accident,
+                        $priorAuthorization,
+                        $inpatient ? $visit->admitDate : null,
+                    );
                 }
             }
             foreach ($ready as $r) {
