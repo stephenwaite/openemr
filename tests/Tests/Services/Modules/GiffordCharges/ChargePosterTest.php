@@ -652,6 +652,57 @@ class ChargePosterTest extends TestCase
         $this->assertNotSame(self::text($this->line($paperFirst)['encounter']), self::text($this->line($paperSecond)['encounter']));
     }
 
+    public function testMedicareBehindAnotherPayerGetsItsSecondaryMedicareTypeFromThePrimary(): void
+    {
+        $medicare = $this->paperPayer();
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 2 WHERE `id` = ?', [$this->paperCompanyId]);
+        $medicareType = static fn (int $lineId, self $test): string => self::text(QueryUtils::fetchSingleValue(
+            "SELECT `policy_type` FROM `insurance_data` WHERE `pid` = ? AND `type` = 'secondary'",
+            'policy_type',
+            [$test->line($lineId)['pid']]
+        ));
+
+        // A commercial primary: working aged.
+        [$commercial] = $this->stage([$this->row(self::policy(1, $this->payer) + self::policy(2, $medicare))]);
+        $this->post();
+        $this->assertSame('posted', self::text($this->line($commercial)['status']));
+        $this->assertSame('12', $medicareType($commercial, $this), 'Medicare behind a commercial plan');
+        $this->assertSame(
+            '',
+            self::text(QueryUtils::fetchSingleValue(
+                "SELECT COALESCE(`policy_type`, '') AS t FROM `insurance_data` WHERE `pid` = ? AND `type` = 'primary'",
+                't',
+                [$this->line($commercial)['pid']]
+            )),
+            'the primary gets no type'
+        );
+
+        // Tricare primary, another patient: other federal agency.
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 5 WHERE `id` = ?', [$this->companyId]);
+        [$tricare] = $this->stage([
+            $this->row(['pat_mrn' => $this->mrn . 'T', 'encounter_num' => 'GH-T' . $this->token, 'chg_accession' => 'AT' . $this->token]
+                + self::policy(1, $this->payer) + self::policy(2, $medicare)),
+        ]);
+        $this->post();
+        $this->assertSame('posted', self::text($this->line($tricare)['status']));
+        $this->assertSame('16', $medicareType($tricare, $this), 'Medicare behind Tricare');
+
+        // A type a person chose stays when a later visit posts.
+        QueryUtils::sqlStatementThrowException(
+            "UPDATE `insurance_data` SET `policy_type` = '43' WHERE `pid` = ? AND `type` = 'secondary'",
+            [$this->line($tricare)['pid']]
+        );
+        [$later] = $this->stage([
+            $this->row(['pat_mrn' => $this->mrn . 'T', 'encounter_num' => 'GH-T2' . $this->token, 'chg_accession' => 'BT' . $this->token,
+                'enc_admit_date' => '08/21/2026', 'chg_dos' => '08/21/2026']
+                + self::policy(1, $this->payer) + self::policy(2, $medicare)),
+        ]);
+        $this->post();
+        $this->assertSame('posted', self::text($this->line($later)['status']));
+        $this->assertSame('43', $medicareType($later, $this), "a person's choice stays");
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 17 WHERE `id` = ?', [$this->companyId]);
+    }
+
     public function testAVaCommunityCareVisitWithNoAuthorizationNumberIsBilledToTheOtherPayer(): void
     {
         QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `cms_id` = ? WHERE `id` = ?', [VaCommunityCare::PAYER_ID, $this->companyId]);
