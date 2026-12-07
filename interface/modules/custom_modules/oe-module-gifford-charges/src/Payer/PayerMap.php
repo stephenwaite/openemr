@@ -34,6 +34,22 @@ final class PayerMap
         return is_numeric($id) ? (int) $id : null;
     }
 
+    /**
+     * The payer ID (insurance_companies.cms_id) of the mapped insurance company; '' when the
+     * mnemonic isn't mapped or its company has none.
+     */
+    public function payerId(string $mnemonic): string
+    {
+        $id = QueryUtils::fetchSingleValue(
+            'SELECT ic.`cms_id` FROM `gifford_payer_map` AS m JOIN `insurance_companies` AS ic ON ic.`id` = m.`insurance_company_id`'
+            . ' WHERE m.`mnemonic` = ?',
+            'cms_id',
+            [strtoupper($mnemonic)]
+        );
+
+        return is_string($id) ? trim($id) : '';
+    }
+
     public function set(string $mnemonic, int $insuranceCompanyId, \DateTimeImmutable $at): void
     {
         QueryUtils::sqlStatementThrowException(
