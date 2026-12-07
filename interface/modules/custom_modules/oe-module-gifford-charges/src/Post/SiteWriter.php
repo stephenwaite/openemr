@@ -429,6 +429,33 @@ final class SiteWriter
     }
 
     /**
+     * Give the patient's policy of that rank in effect on $dateOfService the Secondary
+     * Medicare Type, unless it has one (a person's choice stays).
+     */
+    public function fillSecondaryMedicareType(int $pid, int $rank, \DateTimeImmutable $dateOfService, string $medicareType): void
+    {
+        $type = self::POLICY_TYPES[$rank] ?? null;
+        if ($type === null) {
+            throw new \LogicException('Policy rank must be 1, 2 or 3');
+        }
+        $dos = $dateOfService->format('Y-m-d');
+        $id = QueryUtils::fetchSingleValue(
+            'SELECT `id` FROM `insurance_data` WHERE `pid` = ? AND `type` = ?'
+            . ' AND (`date` IS NULL OR `date` <= ?) AND (`date_end` IS NULL OR `date_end` >= ?)'
+            . ' ORDER BY `date` DESC LIMIT 1',
+            'id',
+            [$pid, $type, $dos, $dos]
+        );
+        if (!is_numeric($id)) {
+            return;
+        }
+        QueryUtils::sqlStatementThrowException(
+            "UPDATE `insurance_data` SET `policy_type` = ? WHERE `id` = ? AND COALESCE(`policy_type`, '') = ''",
+            [$medicareType, (int) $id]
+        );
+    }
+
+    /**
      * The insurance company's claim filing indicator (WC, AM, MB ...), '' when its type has none.
      */
     public function claimType(int $insuranceCompanyId): string

@@ -527,8 +527,14 @@ final readonly class ChargePoster
             if ($newest) {
                 $this->details->update($pid, $patient, $first->guarantor, $first->employer);
             }
+            $primaryClaimType = isset($companies[1]) ? $this->site->claimType($companies[1]) : '';
+            $accident = AccidentOptions::forVisit($visit, $primaryClaimType);
             foreach ($first->policies as $policy) {
                 $this->site->ensurePolicy($pid, $policy, $companies[$policy->rank], $patient, $dateOfService);
+                // Medicare behind another payer: the claim must say why it is not primary.
+                if ($policy->rank > 1 && SecondaryMedicareType::isMedicare($this->site->claimType($companies[$policy->rank]))) {
+                    $this->site->fillSecondaryMedicareType($pid, $policy->rank, $dateOfService, SecondaryMedicareType::behind($primaryClaimType, $accident));
+                }
             }
             $encounter = $existing['encounter'] ?? null;
             if ($joins) {
@@ -545,7 +551,6 @@ final readonly class ChargePoster
                 $result->encountersCreated++;
                 // An accident claim needs its cause and accident date on the claim, and any
                 // claim the prior authorization number Gifford sent.
-                $accident = AccidentOptions::forVisit($visit, isset($companies[1]) ? $this->site->claimType($companies[1]) : '');
                 $priorAuthorization = PriorAuthorization::forForm($visit->authorizationNumber);
                 if ($accident !== null || $priorAuthorization !== '') {
                     $this->site->addBillingOptions($pid, $encounter, $accident, $priorAuthorization);
