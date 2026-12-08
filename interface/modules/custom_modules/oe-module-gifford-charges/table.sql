@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS `gifford_charge_line` (
     KEY `visit_number` (`visit_number`),
     KEY `accession` (`accession`),
     KEY `status` (`status`),
-    KEY `unique_id` (`unique_id`)
+    KEY `unique_id` (`unique_id`),
+    KEY `billing_id` (`billing_id`)
 ) ENGINE=InnoDB;
 
 #IfMissingColumn gifford_charge_line added_modifier
@@ -57,6 +58,11 @@ ALTER TABLE `gifford_charge_line` ADD COLUMN `changed_code` VARCHAR(16) NOT NULL
 
 #IfMissingColumn gifford_charge_line unique_id
 ALTER TABLE `gifford_charge_line` ADD COLUMN `unique_id` VARCHAR(128) NOT NULL DEFAULT '' COMMENT 'chg_unique_id: the id the Gifford extract gives the charge; empty for a file sent without one' AFTER `code`, ADD KEY `unique_id` (`unique_id`);
+#EndIf
+
+-- The 837 looks each service line's Gifford row up by billing_id (Billing\PostedLineReferrers).
+#IfNotIndex gifford_charge_line billing_id
+ALTER TABLE `gifford_charge_line` ADD KEY `billing_id` (`billing_id`);
 #EndIf
 
 -- Which insurance company each Gifford payer mnemonic (ins1_mnemonic ...) is billed to.

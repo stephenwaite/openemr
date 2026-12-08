@@ -5,7 +5,9 @@
  *
  * One encounter can hold the charges of several Gifford visits of a day, each referred
  * by its own provider. The encounter names one referring provider, so the others are
- * read here, per charge, when the claim is generated.
+ * read here, per charge, when the claim is generated. One instance serves a whole batch:
+ * each charge and each NPI is looked up once, though the 837 asks for both the referring
+ * and the ordering provider of every line.
  *
  * @package   OpenEMR
  * @link      https://www.open-emr.org
@@ -25,7 +27,21 @@ use OpenEMR\Common\Database\QueryUtils;
 
 final class PostedLineReferrers implements LineReferrers
 {
+    /** @var array<int, ?LineProvider> */
+    private array $byBillingId = [];
+
+    /** @var array<string, ?array<mixed>> */
+    private array $usersByNpi = [];
+
     public function ofBillingLine(int $billingId): ?LineProvider
+    {
+        if (!array_key_exists($billingId, $this->byBillingId)) {
+            $this->byBillingId[$billingId] = $this->lookUp($billingId);
+        }
+        return $this->byBillingId[$billingId];
+    }
+
+    private function lookUp(int $billingId): ?LineProvider
     {
         // Only a charge on another visit's encounter: the encounter's own visit follows the
         // referring provider on the encounter, which a person may have corrected since.
@@ -46,11 +62,7 @@ final class PostedLineReferrers implements LineReferrers
             return null;
         }
         // The user the import names as referring provider for this NPI (SiteWriter::referringProvider).
-        $user = QueryUtils::querySingleRow(
-            'SELECT `lname`, `fname`, `mname`, `street`, `city`, `state`, `zip` FROM `users` WHERE `npi` = ?'
-            . ' ORDER BY `active` DESC, `authorized` DESC, `id` LIMIT 1',
-            [$npi]
-        );
+        $user = $this->userWithNpi($npi);
         if (is_array($user) && self::text($user['lname'] ?? null) !== '') {
             return new LineProvider(
                 self::text($user['lname'] ?? null),
@@ -66,6 +78,22 @@ final class PostedLineReferrers implements LineReferrers
         [$last, $first] = GiffordValues::lastFirst(self::text($raw['prov_ref_name'] ?? null));
 
         return $last === '' ? null : new LineProvider($last, $first, $npi);
+    }
+
+    /**
+     * @return ?array<mixed>
+     */
+    private function userWithNpi(string $npi): ?array
+    {
+        if (!array_key_exists($npi, $this->usersByNpi)) {
+            $row = QueryUtils::querySingleRow(
+                'SELECT `lname`, `fname`, `mname`, `street`, `city`, `state`, `zip` FROM `users` WHERE `npi` = ?'
+                . ' ORDER BY `active` DESC, `authorized` DESC, `id` LIMIT 1',
+                [$npi]
+            );
+            $this->usersByNpi[$npi] = is_array($row) ? $row : null;
+        }
+        return $this->usersByNpi[$npi];
     }
 
     private static function text(mixed $value): string
