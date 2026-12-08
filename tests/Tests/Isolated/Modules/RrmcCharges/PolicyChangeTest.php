@@ -176,11 +176,12 @@ final class PolicyChangeTest extends TestCase
     }
 
     #[Test]
-    public function aSecondaryWhosePolicyNumberWasSavedAsThePrimarysCannotTellByTheNumber(): void
+    public function aSecondaryWhosePolicyNumberWasSavedAsThePrimarysIsComparedAsThePrimaryIs(): void
     {
-        // 7.0.2 saved the primary's policy number in the secondary's place.
+        // 7.0.2 saved the primary's policy number in the secondary's place:
+        // RRMC's own number differs from it, which counts as a change.
         $before = self::account('003', '1EG4TE5MK72', '', '062', '1EG4TE5MK72', 'MG');
-        $this->assertNull(SentBefore::same($before, self::account('003', '1EG4TE5MK72', '', '062', 'MG555', 'MG'), false));
+        $this->assertFalse(SentBefore::same($before, self::account('003', '1EG4TE5MK72', '', '062', 'MG555', 'MG'), false));
         $this->assertFalse(SentBefore::same($before, self::account('003', '1EG4TE5MK72', '', '095', 'MG555', 'MG'), false), 'another company is still a change');
         $this->assertFalse(SentBefore::same($before, self::account('003', '1EG4TE5MK72', '', '062', 'MG555', 'MG2'), false), 'another group number is still a change');
     }

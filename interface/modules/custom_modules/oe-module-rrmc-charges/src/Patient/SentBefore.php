@@ -10,9 +10,12 @@
  * first. A company id over 999 used to be cut to three characters as well; a
  * stored three-character code that is the start of a longer id is that id.
  * 7.0.2 saved the primary's policy number as the
- * secondary's; for a secondary whose stored policy number is the primary's,
- * the number says nothing: a changed company or group number is still a
- * change, the rest cannot be told.
+ * secondary's. A secondary is compared as the primary is all the same: when
+ * RRMC's secondary differs from the stored number it counts as a change, so
+ * step 3 ends the policy on file and adds RRMC's (Stephen, 2026-12-08), not
+ * left for the biller to check. A secondary that was edited in
+ * OpenEMR is replaced once that way; from then on the stored number is RRMC's
+ * and the edit stays.
  *
  * @package   OpenEMR
  * @link      https://www.open-emr.org
@@ -49,17 +52,9 @@ final class SentBefore
                 && self::text($previous->prgroup, $account->prgroup, self::PRIMARY_GROUP_WIDTH)
                 && self::text($previous->pripol->toString(), $account->pripol->toString(), self::POLICY_WIDTH);
         }
-        if (
-            !self::company($previous->seins, $account->seins)
-            || !self::text($previous->segroup, $account->segroup, self::SECONDARY_GROUP_WIDTH)
-        ) {
-            return false;
-        }
-        $stored = trim($previous->secpol->toString());
-        if ($stored !== '' && $stored === trim($previous->pripol->toString())) {
-            return null;
-        }
-        return self::text($stored, $account->secpol->toString(), self::POLICY_WIDTH);
+        return self::company($previous->seins, $account->seins)
+            && self::text($previous->segroup, $account->segroup, self::SECONDARY_GROUP_WIDTH)
+            && self::text($previous->secpol->toString(), $account->secpol->toString(), self::POLICY_WIDTH);
     }
 
     private static function company(string $before, string $now): bool
