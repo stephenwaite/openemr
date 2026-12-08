@@ -71,12 +71,14 @@ final readonly class Bootstrap
             }
         );
         $globals = $this->globals;
+        // One for the whole request, so a batch of claims shares its lookups.
+        $referrers = new PostedLineReferrers();
         $this->eventDispatcher->addListener(
             Claim837PRulesEvent::EVENT_NAME,
-            static function (Claim837PRulesEvent $event) use ($globals): void {
+            static function (Claim837PRulesEvent $event) use ($globals, $referrers): void {
                 $facilityId = $globals->getInt(GiffordGlobals::FACILITY_ID);
                 if (GiffordClaimRules::isGiffordEncounter($event->claim, $facilityId)) {
-                    $event->setRules(new GiffordClaimRules($event->getRules(), $facilityId, new PostedLineReferrers()));
+                    $event->setRules(new GiffordClaimRules($event->getRules(), $facilityId, $referrers));
                 }
             },
             self::CLAIM_RULES_PRIORITY

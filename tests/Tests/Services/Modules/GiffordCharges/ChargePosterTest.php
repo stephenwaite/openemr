@@ -561,6 +561,12 @@ class ChargePosterTest extends TestCase
         $this->assertSame(['Second', 'Sam', $this->otherReferringNpi], [$own->lastName, $own->firstName, $own->npi]);
         $this->assertNull($referrers->ofBillingLine(self::int($a['billing_id'])), 'the encounter\'s own visit follows the encounter');
         $this->assertNull($referrers->ofBillingLine(0), 'a charge that is not from a Gifford file');
+
+        // One instance serves a whole batch: a line is read once, the 837 asks twice
+        // (referring and ordering provider).
+        QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `billing_id` = NULL WHERE `billing_id` = ?', [self::int($b['billing_id'])]);
+        $this->assertSame($this->otherReferringNpi, $referrers->ofBillingLine(self::int($b['billing_id']))?->npi, 'answered from the first look-up');
+        $this->assertNull((new PostedLineReferrers())->ofBillingLine(self::int($b['billing_id'])), 'a new instance reads the table');
     }
 
     public function testAVisitThatDiffersInWhatAClaimCarriesOnceKeepsItsOwnEncounter(): void
