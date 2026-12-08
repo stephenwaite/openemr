@@ -258,12 +258,18 @@ final readonly class ChargePoster
         // Problems that hold every line of the visit.
         $visitProblems = [];
         $companies = [];
+        $primaryIsMedicare = array_filter($policies, static fn (PolicyRecord $p): bool => $p->rank === self::PRIMARY_RANK && $isMedicare($p)) !== [];
         foreach ($policies as $policy) {
             $companyId = $this->payers->insuranceCompanyId($policy->payerMnemonic);
+            // The catch-all commercial payer behind Medicare posts under its own company,
+            // which has no address, and Medicare crosses the claim over.
+            $crossover = false;
             if (GenericPayers::holds($policy->payerMnemonic)) {
                 // Whatever the mnemonic is mapped to: the company a person chose for this policy.
-                $companyId = $this->patientPayers->find($patient->mrn, $policy->payerMnemonic, $policy->memberId);
-                if ($companyId === null) {
+                $chosen = $this->patientPayers->find($patient->mrn, $policy->payerMnemonic, $policy->memberId);
+                $crossover = $chosen === null && GenericPayers::crossesOver($policy->payerMnemonic, $policy->rank, $primaryIsMedicare);
+                $companyId = $crossover ? $companyId : $chosen;
+                if ($companyId === null && !$crossover) {
                     $visitProblems[] = GenericPayers::problem($policy->payerMnemonic, $policy->payerName);
                     continue;
                 }
@@ -279,7 +285,7 @@ final readonly class ChargePoster
                     continue;
                 }
             }
-            if (!$this->site->companyHasAddress($companyId)) {
+            if (!$crossover && !$this->site->companyHasAddress($companyId)) {
                 $visitProblems[] = sprintf(
                     '%s payer %s (%s): insurance company %d has no address; it posts once the address is added under Admin > Practice > Insurance Companies',
                     self::ADDRESS_PREFIX,

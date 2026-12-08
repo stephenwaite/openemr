@@ -90,6 +90,22 @@ final class GiffordClaimRulesTest extends TestCase
         $this->assertSame(['inner warning'], $rules->warnings($claim));
     }
 
+    #[Test]
+    public function anOtherPayerWithNoAddressIsLeftOffAGiffordClaim(): void
+    {
+        $inner = $this->createStub(Claim837PRules::class);
+        $inner->method('sendsOtherPayer')->willReturn(true);
+        $rules = new GiffordClaimRules($inner, self::GIFFORD_FACILITY_ID, $this->referrers([]));
+        $claim = $this->createStub(Claim::class);
+        $claim->facility = ['id' => (string) self::GIFFORD_FACILITY_ID];
+        $claim->method('payerStreet')->willReturnMap([[1, ''], [2, 'PO BOX 1']]);
+        $this->assertFalse($rules->sendsOtherPayer($claim, 1), 'the catch-all commercial plan');
+        $this->assertTrue($rules->sendsOtherPayer($claim, 2), 'a payer with an address');
+
+        $claim->facility = ['id' => '3'];
+        $this->assertTrue($rules->sendsOtherPayer($claim, 1), 'another facility: the site rules decide');
+    }
+
     /**
      * @param array<int, LineProvider> $byBillingId
      */

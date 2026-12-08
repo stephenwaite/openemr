@@ -45,4 +45,14 @@ final class GenericPayersTest extends TestCase
         );
         $this->assertStringStartsWith(GenericPayers::PREFIX, $problem);
     }
+
+    public function testOnlyTheCatchAllCommercialBehindAMedicarePrimaryCrossesOver(): void
+    {
+        $this->assertTrue(GenericPayers::crossesOver('GENCOMM', 2, true));
+        $this->assertTrue(GenericPayers::crossesOver(' gencomm ', 3, true));
+        $this->assertFalse(GenericPayers::crossesOver('GENCOMM', 1, true), 'the primary');
+        $this->assertFalse(GenericPayers::crossesOver('GENCOMM', 2, false), 'behind a payer other than Medicare');
+        $this->assertFalse(GenericPayers::crossesOver('GENWORKCOM', 2, true));
+        $this->assertFalse(GenericPayers::crossesOver('GENMCD', 2, true));
+    }
 }

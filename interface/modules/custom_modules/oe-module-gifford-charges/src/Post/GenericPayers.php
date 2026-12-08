@@ -27,9 +27,27 @@ final readonly class GenericPayers
      */
     private const MNEMONICS = ['GENCOMM', 'GENWORKCOM', 'GENMCD', 'GENMCRADV'];
 
+    /**
+     * The catch-all commercial payer behind Medicare: taken as a Medigap plan, which Medicare
+     * crosses the claim over to. It posts under the company the mnemonic is mapped to, which
+     * has no address, so the patient's balance waits for it, and the 837 to Medicare leaves it
+     * out (Billing\GiffordClaimRules::sendsOtherPayer). Medicare's 835 names the plan it
+     * crossed the claim to.
+     */
+    private const CROSSOVER_MNEMONIC = 'GENCOMM';
+
     public static function holds(string $mnemonic): bool
     {
         return in_array(strtoupper(trim($mnemonic)), self::MNEMONICS, true);
+    }
+
+    /**
+     * Whether this policy posts without a person choosing its company: the catch-all
+     * commercial payer ranked after a Medicare primary.
+     */
+    public static function crossesOver(string $mnemonic, int $rank, bool $primaryIsMedicare): bool
+    {
+        return $primaryIsMedicare && $rank > 1 && strtoupper(trim($mnemonic)) === self::CROSSOVER_MNEMONIC;
     }
 
     /**
