@@ -31,10 +31,25 @@ final readonly class DatabasePatientInsuranceHistory implements PatientInsurance
         if ($patient === false || !is_numeric($patient['id'] ?? null) || !is_numeric($patient['pid'] ?? null)) {
             return null;
         }
-        $policies = $this->insurance->getPoliciesOrganizedByTypeForPatientPid($patient['pid']);
-        $primary = is_array($policies) ? ($policies['primary'] ?? null) : null;
-        $current = is_array($primary) ? ($primary['current'] ?? null) : null;
-        $provider = is_array($current) ? ($current['provider'] ?? null) : null;
+        $provider = $this->currentProvider((int) $patient['pid'], 'primary');
         return new PriorPrimary((int) $patient['id'], is_scalar($provider) ? (string) $provider : '');
+    }
+
+    public function currentSecondary(string $pubpid): ?int
+    {
+        $patient = QueryUtils::querySingleRow('SELECT `pid` FROM `patient_data` WHERE `pubpid` = ? LIMIT 1', [$pubpid], false);
+        if ($patient === false || !is_numeric($patient['pid'] ?? null)) {
+            return null;
+        }
+        $provider = $this->currentProvider((int) $patient['pid'], 'secondary');
+        return is_numeric($provider) && (int) $provider > 0 ? (int) $provider : null;
+    }
+
+    private function currentProvider(int $pid, string $type): mixed
+    {
+        $policies = $this->insurance->getPoliciesOrganizedByTypeForPatientPid($pid);
+        $ofType = is_array($policies) ? ($policies[$type] ?? null) : null;
+        $current = is_array($ofType) ? ($ofType['current'] ?? null) : null;
+        return is_array($current) ? ($current['provider'] ?? null) : null;
     }
 }

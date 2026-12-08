@@ -57,6 +57,7 @@ final class AccountBuilder
     private const MEDIGAP_CODE_B = '00061';
     private const EMPLOYER_GROUP = '091';
     private const REVIEW_CODE = '00951';
+    private const PRIMARY_QUESTION = 'ENTER A PRIMARY INS CODE MAYBE ELECTRONIC?';
 
     /** @var array<string, ?ReferringDoctor> doctors chosen or added this run, by name and NPI */
     private array $doctors = [];
@@ -151,7 +152,7 @@ final class AccountBuilder
         if ($secondary !== null && !$secondary->isEmpty()) {
             $this->selectSecondary($file, $account, $secondary, $mrn);
             if (in_array($secondary->payerCode, self::MISC_SECONDARY_CODES, true)) {
-                $this->miscellaneousSecondary($file, $account);
+                $this->miscellaneousSecondary($file, $account, $secondary, $mrn);
             }
         }
 
@@ -390,9 +391,10 @@ final class AccountBuilder
             $this->prompts->warning('PRIOR INSURANCE INVALID');
             $usePrior = false;
         }
+        $current = $prior !== null && ctype_digit($prior->provider) ? (int) $prior->provider : null;
         if (!$usePrior) {
             // Stored now; 7.0.2 looked the company up and dropped it.
-            $company = $this->askForCompany($file->patient->name->full, 'ENTER A PRIMARY INS CODE MAYBE ELECTRONIC?', $this->options->defaultPrimary);
+            $company = $this->askForCompany($file, $file->primaryInsurance, self::PRIMARY_QUESTION, $this->options->defaultPrimary, $current, 'current primary', false);
             $account->prins = LegacyCode::forId($company->id);
             $account->prassign = $company->assign;
             return;
@@ -401,7 +403,7 @@ final class AccountBuilder
         $company = $this->payers->companyById((int) $priorCode);
         if ($company === null) {
             $this->prompts->warning('NO INS ON FILE');
-            $company = $this->askForCompany($file->patient->name->full, 'ENTER A PRIMARY INS CODE MAYBE ELECTRONIC?', $this->options->defaultPrimary);
+            $company = $this->askForCompany($file, $file->primaryInsurance, self::PRIMARY_QUESTION, $this->options->defaultPrimary, null, '', false);
             // Stored now; 7.0.2 kept the missing company's code.
             $account->prins = LegacyCode::forId($company->id);
         } else {
@@ -410,34 +412,120 @@ final class AccountBuilder
         $account->prassign = 'U';
     }
 
-    /** REPLACE-1 for the secondary. */
-    private function miscellaneousSecondary(ChargeFileAccount $file, AccountRecord $account): void
+    /** REPLACE-1 for the secondary; the patient's current secondary is the default. */
+    private function miscellaneousSecondary(ChargeFileAccount $file, AccountRecord $account, ChargeFileInsurance $secondary, string $mrn): void
     {
         $question = (LegacyCode::same($account->prins, self::MEDICARE) ? 'MEDICARE PATIENT ' : '')
-            . $file->patient->name->full . self::display($file->secondaryInsurance) . ' ENTER 2NDARY INS CODE';
-        $company = $this->askForCompany($file->patient->name->full, $question, $this->options->defaultSecondary);
+            . $file->patient->name->full . self::display($secondary) . ' ENTER 2NDARY INS CODE';
+        $current = $this->insuranceHistory->currentSecondary(ltrim($mrn, '0'));
+        $company = $this->askForCompany($file, $secondary, $question, $this->options->defaultSecondary, $current, 'current secondary', true);
         // Stored now; 7.0.2 looked the company up and dropped it.
         $account->seins = LegacyCode::forId($company->id);
         $account->seassign = $company->assign;
     }
 
-    private function askForCompany(string $patientName, string $question, ?int $default): PayerCompany
-    {
-        $this->prompts->notice($patientName);
-        while (true) {
-            $useDefault = $this->options->assumeYes && $default !== null;
-            $answer = $useDefault ? (string) $default : trim($this->prompts->ask($question));
-            $company = ctype_digit($answer) ? $this->payers->companyById((int) $answer) : null;
-            if ($company !== null) {
-                $this->prompts->notice($company->name);
-                return $company;
-            }
-            if ($useDefault) {
+    /**
+     * Asks which insurance company RRMC meant. Lists the patient's current
+     * policy of this kind and the companies that best match the name and
+     * address RRMC sent; enter takes the default, an id picks that company,
+     * and anything else is searched for in company names.
+     *
+     * @param ?int $current the patient's current company of this kind
+     * @param bool $currentIsDefault whether the current company is the default
+     *                               (not for a primary the biller just turned down)
+     */
+    private function askForCompany(
+        ChargeFileAccount $file,
+        ChargeFileInsurance $sent,
+        string $question,
+        ?int $optionDefault,
+        ?int $current,
+        string $currentLabel,
+        bool $currentIsDefault,
+    ): PayerCompany {
+        $this->prompts->notice($file->patient->name->full);
+        if ($this->options->assumeYes && $optionDefault !== null) {
+            $company = $this->payers->companyById($optionDefault);
+            if ($company === null) {
                 // 7.0.2 asked again with the same default forever.
-                throw new StepThreeException('The default insurance ' . $answer . ' is not an insurance company on this site.');
+                throw new StepThreeException('The default insurance ' . $optionDefault . ' is not an insurance company on this site.');
             }
-            $this->prompts->warning('BAD');
+            $this->prompts->notice($company->name);
+            return $company;
         }
+
+        $words = CompanyChoices::nameWords($sent->payerName, true);
+        $numbers = CompanyChoices::streetNumbers($sent->payerAddress->street . ' ' . $sent->payerAddress->suite);
+        $zip = CompanyChoices::zip($sent->payerAddress->zip);
+        $ranked = CompanyChoices::rank($this->payers->searchCompanies($words, $numbers, $zip), $words, $numbers, $zip);
+        $default = CompanyChoices::clearMatch($ranked);
+        $currentCompany = $current === null ? null : $this->payers->companyById($current);
+        if ($currentCompany !== null && $currentIsDefault) {
+            $default = $currentCompany;
+        }
+        $this->showChoices($ranked, $currentCompany, $currentLabel, $default);
+
+        while (true) {
+            $answer = trim($this->prompts->ask($question . ' (ID, OR A NAME TO SEARCH)', $default === null ? null : (string) $default->id));
+            if ($answer === '' && $default !== null) {
+                $answer = (string) $default->id;
+            }
+            if (ctype_digit($answer)) {
+                $company = $this->payers->companyById((int) $answer);
+                if ($company !== null) {
+                    $this->prompts->notice($company->name);
+                    return $company;
+                }
+                $this->prompts->warning('BAD');
+                continue;
+            }
+            $typed = CompanyChoices::nameWords($answer, false);
+            if ($typed === []) {
+                $this->prompts->warning('BAD');
+                continue;
+            }
+            $found = CompanyChoices::rank($this->payers->searchCompanies($typed, [], ''), $typed, [], '');
+            $found = array_values(array_filter($found, static fn(array $choice): bool => $choice[1] > 1));
+            if ($found === []) {
+                $this->prompts->warning('NO INSURANCE COMPANY NAMED ' . strtoupper($answer));
+                continue;
+            }
+            $default = count($found) === 1 ? $found[0][0] : null;
+            $this->showChoices($found, null, '', $default);
+        }
+    }
+
+    /**
+     * @param list<array{PayerCompany, int}> $ranked
+     */
+    private function showChoices(array $ranked, ?PayerCompany $current, string $currentLabel, ?PayerCompany $default): void
+    {
+        $lines = [];
+        $shown = [];
+        if ($current !== null) {
+            $lines[] = self::choiceLine($current, $currentLabel);
+            $shown[$current->id] = true;
+        }
+        foreach ($ranked as [$company]) {
+            if (count($shown) >= CompanyChoices::SHOWN) {
+                break;
+            }
+            if (isset($shown[$company->id])) {
+                continue;
+            }
+            $lines[] = self::choiceLine($company, $default !== null && $default->id === $company->id ? 'best match' : '');
+            $shown[$company->id] = true;
+        }
+        if ($lines === []) {
+            $this->prompts->notice('No insurance company on this site matches the name or address RRMC sent.');
+            return;
+        }
+        $this->prompts->notice("Insurance companies on this site:\n" . implode("\n", $lines));
+    }
+
+    private static function choiceLine(PayerCompany $company, string $label): string
+    {
+        return str_pad((string) $company->id, 7, ' ', STR_PAD_LEFT) . '  ' . $company->describe() . ($label === '' ? '' : '  <- ' . $label);
     }
 
     /**

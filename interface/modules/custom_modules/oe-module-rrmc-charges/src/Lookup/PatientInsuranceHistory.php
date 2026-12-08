@@ -21,4 +21,10 @@ interface PatientInsuranceHistory
      * @return ?PriorPrimary null when no patient has that MRN
      */
     public function currentPrimary(string $pubpid): ?PriorPrimary;
+
+    /**
+     * @param string $pubpid the MRN without leading zeros
+     * @return ?int the insurance company id of the patient's current secondary, null when there is none
+     */
+    public function currentSecondary(string $pubpid): ?int;
 }

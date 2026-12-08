@@ -342,6 +342,11 @@ final class StepOneRulesTest extends TestCase
                     default => null,
                 };
             }
+
+            public function searchCompanies(array $nameWords, array $streetNumbers, string $zip): array
+            {
+                return [];
+            }
         };
         $lines = (new PayerCheck($directory))->check([
             self::account([], '10000001', '12-34-56', [
@@ -386,6 +391,11 @@ final class StepOneRulesTest extends TestCase
             public function companyForRrmcCode(string $rrmcCode): ?PayerCompany
             {
                 return null;
+            }
+
+            public function searchCompanies(array $nameWords, array $streetNumbers, string $zip): array
+            {
+                return [];
             }
         };
         $chargeMaster = new class implements ChargeMaster {

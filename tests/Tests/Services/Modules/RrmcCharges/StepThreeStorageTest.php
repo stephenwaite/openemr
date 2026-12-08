@@ -268,7 +268,7 @@ class StepThreeStorageTest extends TestCase
         $this->assertNull($source->byFileName($this->token . 'X'));
     }
 
-    public function testAPatientsCurrentPrimaryIsTheNewest(): void
+    public function testAPatientsCurrentPrimaryAndSecondaryAreTheNewest(): void
     {
         $pid = self::number(QueryUtils::fetchSingleValue('SELECT COALESCE(MAX(`pid`), 0) + 1000 AS p FROM `patient_data`', 'p'));
         QueryUtils::sqlStatementThrowException(
@@ -289,5 +289,15 @@ class StepThreeStorageTest extends TestCase
         $this->assertNotNull($prior);
         $this->assertSame([$patientId, '95'], [$prior->patientId, $prior->provider]);
         $this->assertNull($history->currentPrimary($this->token . 'X'));
+        $this->assertNull($history->currentSecondary($this->token), 'no secondary');
+
+        foreach ([['2025-01-01', 62], ['2026-01-01', 7]] as [$date, $provider]) {
+            QueryUtils::sqlStatementThrowException(
+                'INSERT INTO `insurance_data` (`uuid`, `pid`, `type`, `provider`, `date`, `policy_number`) VALUES (?, ?, ?, ?, ?, ?)',
+                [(new UuidRegistry(['table_name' => 'insurance_data']))->createUuid(), $pid, 'secondary', $provider, $date, 'S' . $provider]
+            );
+        }
+        $this->assertSame(7, $history->currentSecondary($this->token), 'the newest secondary');
+        $this->assertNull($history->currentSecondary($this->token . 'X'), 'no such patient');
     }
 }

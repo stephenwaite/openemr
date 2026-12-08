@@ -19,7 +19,8 @@ interface StepThreePrompts
 {
     public function confirm(string $question, bool $default): bool;
 
-    public function ask(string $question): string;
+    /** @param ?string $default what an empty answer means, shown with the question */
+    public function ask(string $question, ?string $default = null): string;
 
     /**
      * @param non-empty-list<string> $choices

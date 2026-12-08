@@ -113,10 +113,20 @@ final class StepThreeTest extends TestCase
                 {
                     return $rrmcCode === '00010' ? $this->companyById(3) : null;
                 }
+
+                public function searchCompanies(array $nameWords, array $streetNumbers, string $zip): array
+                {
+                    return [];
+                }
             },
             $accountFile,
             new class implements PatientInsuranceHistory {
                 public function currentPrimary(string $pubpid): ?PriorPrimary
+                {
+                    return null;
+                }
+
+                public function currentSecondary(string $pubpid): ?int
                 {
                     return null;
                 }
@@ -144,7 +154,7 @@ final class StepThreeTest extends TestCase
                     return $default;
                 }
 
-                public function ask(string $question): string
+                public function ask(string $question, ?string $default = null): string
                 {
                     return '';
                 }

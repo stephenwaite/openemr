@@ -165,7 +165,7 @@ final class ReviewStepsTest extends TestCase
                     return $this->test->proceed();
                 }
 
-                public function ask(string $question): string
+                public function ask(string $question, ?string $default = null): string
                 {
                     return '';
                 }

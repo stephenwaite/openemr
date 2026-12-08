@@ -28,9 +28,9 @@ final readonly class ConsolePrompts implements StepThreePrompts
         return $this->io->confirm($question, $default);
     }
 
-    public function ask(string $question): string
+    public function ask(string $question, ?string $default = null): string
     {
-        $answer = $this->io->ask($question);
+        $answer = $this->io->ask($question, $default);
         return is_string($answer) ? $answer : '';
     }
 

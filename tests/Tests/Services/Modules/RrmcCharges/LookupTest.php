@@ -35,6 +35,9 @@ class LookupTest extends TestCase
     /** @var list<int> insurance companies this test added */
     private array $companyIds = [];
 
+    /** @var list<int> addresses this test added */
+    private array $addressIds = [];
+
     /** @var list<int> insurance file rows this test added */
     private array $insfileIds = [];
 
@@ -70,6 +73,9 @@ class LookupTest extends TestCase
         QueryUtils::sqlStatementThrowException('DELETE FROM `cmsvt_hospfile` WHERE `insurancename` = ?', [$this->token]);
         foreach ($this->companyIds as $id) {
             QueryUtils::sqlStatementThrowException('DELETE FROM `insurance_companies` WHERE `id` = ?', [$id]);
+        }
+        foreach ($this->addressIds as $id) {
+            QueryUtils::sqlStatementThrowException('DELETE FROM `addresses` WHERE `id` = ?', [$id]);
         }
         foreach ($this->insfileIds as $id) {
             QueryUtils::sqlStatementThrowException('DELETE FROM `cmsvt_insfile` WHERE `inskey` = ?', [$id]);
@@ -124,6 +130,33 @@ class LookupTest extends TestCase
         $this->assertNull($payers->companyForRrmcCode('U' . $prefix), 'not in the hospital file');
     }
 
+    public function testCompaniesAreFoundByNameStreetNumberOrZip(): void
+    {
+        [$boxId, $namedId] = $this->unusedCompanyIds();
+        $this->company($boxId, '');
+        $this->company($namedId, '');
+        $this->address($boxId, 'PO BOX 8' . substr($this->token, 1, 4), '9' . substr($this->token, 1, 4));
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `name` = ? WHERE `id` = ?', [$this->token . ' NATIONAL', $namedId]);
+        $payers = new HospFilePayerDirectory();
+
+        $byNumber = $payers->searchCompanies([], ['8' . substr($this->token, 1, 4)], '');
+        $this->assertSame([$boxId], array_map(static fn(PayerCompany $company): int => $company->id, $byNumber));
+        $this->assertEquals(
+            new PayerCompany($boxId, false, '', $this->token, 'PO BOX 8' . substr($this->token, 1, 4), 'SPRINGFIELD', 'IN', '9' . substr($this->token, 1, 4)),
+            $byNumber[0],
+            'with its address'
+        );
+        $this->assertSame([$boxId], array_map(static fn(PayerCompany $company): int => $company->id, $payers->searchCompanies([], [], '9' . substr($this->token, 1, 4))));
+        $byName = array_map(static fn(PayerCompany $company): int => $company->id, $payers->searchCompanies([strtolower($this->token)], [], ''));
+        sort($byName);
+        $this->assertSame([min($boxId, $namedId), max($boxId, $namedId)], $byName, 'a name word anywhere in the name');
+        $this->assertSame([], $payers->searchCompanies([$this->token . '%'], [], ''), 'a % is a character, not a wildcard');
+        $this->assertSame([], $payers->searchCompanies([], [], ''), 'nothing to search on');
+
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `inactive` = 1 WHERE `id` = ?', [$boxId]);
+        $this->assertSame([], $payers->searchCompanies([], [], '9' . substr($this->token, 1, 4)), 'inactive companies are left out');
+    }
+
     private function unusedCdm(): string
     {
         do {
@@ -165,6 +198,16 @@ class LookupTest extends TestCase
             'INSERT INTO `cmsvt_hospfile` (`hospkey`, `insurancekey`, `insurancename`) VALUES (?, ?, ?)',
             [$code, $key, $this->token]
         );
+    }
+
+    private function address(int $companyId, string $line1, string $zip): void
+    {
+        $id = QueryUtils::generateId();
+        QueryUtils::sqlStatementThrowException(
+            'INSERT INTO `addresses` (`id`, `line1`, `city`, `state`, `zip`, `foreign_id`) VALUES (?, ?, ?, ?, ?, ?)',
+            [$id, $line1, 'SPRINGFIELD', 'IN', $zip, $companyId]
+        );
+        $this->addressIds[] = $id;
     }
 
     private function company(int $id, string $cmsId): void

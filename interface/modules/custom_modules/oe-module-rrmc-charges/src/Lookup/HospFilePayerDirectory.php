@@ -67,4 +67,61 @@ final class HospFilePayerDirectory implements PayerDirectory
         }
         return $this->companyById(ctype_digit($key) ? (int) $key : 0);
     }
+
+    public function searchCompanies(array $nameWords, array $streetNumbers, string $zip): array
+    {
+        $conditions = [];
+        $binds = [];
+        foreach ($nameWords as $word) {
+            $conditions[] = 'c.`name` LIKE ?';
+            $binds[] = '%' . self::escapeLike($word) . '%';
+        }
+        foreach ($streetNumbers as $number) {
+            $conditions[] = 'a.`line1` LIKE ?';
+            $binds[] = '%' . self::escapeLike($number) . '%';
+        }
+        if ($zip !== '') {
+            $conditions[] = 'a.`zip` LIKE ?';
+            $binds[] = self::escapeLike($zip) . '%';
+        }
+        if ($conditions === []) {
+            return [];
+        }
+        $rows = QueryUtils::fetchRecords(
+            'SELECT c.`id`, c.`name`, c.`cms_id`, f.`insassign`, a.`line1`, a.`city`, a.`state`, a.`zip`
+                FROM `insurance_companies` c
+                LEFT JOIN `addresses` a ON a.`foreign_id` = c.`id`
+                LEFT JOIN `cmsvt_insfile` f ON f.`inskey` = c.`id`
+                WHERE c.`inactive` = 0 AND (' . implode(' OR ', $conditions) . ')
+                ORDER BY c.`id` LIMIT 200',
+            $binds
+        );
+        $companies = [];
+        foreach ($rows as $row) {
+            if (!is_numeric($row['id'] ?? null) || isset($companies[(int) $row['id']])) {
+                continue;
+            }
+            $companies[(int) $row['id']] = new PayerCompany(
+                (int) $row['id'],
+                self::text($row['cms_id'] ?? null) !== '',
+                self::text($row['insassign'] ?? null),
+                self::text($row['name'] ?? null),
+                self::text($row['line1'] ?? null),
+                self::text($row['city'] ?? null),
+                self::text($row['state'] ?? null),
+                self::text($row['zip'] ?? null),
+            );
+        }
+        return array_values($companies);
+    }
+
+    private static function escapeLike(string $value): string
+    {
+        return addcslashes($value, '%_\\');
+    }
+
+    private static function text(mixed $value): string
+    {
+        return is_string($value) ? trim($value) : '';
+    }
 }

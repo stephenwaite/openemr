@@ -60,6 +60,9 @@ final class AccountBuilderTest extends TestCase
     /** @var array<array-key, PriorPrimary> by pubpid (a numeric MRN becomes an int key) */
     private array $history = [];
 
+    /** @var array<array-key, int> current secondary company by pubpid */
+    private array $secondaries = [];
+
     /** @var list<string> doctors added */
     private array $added = [];
 
@@ -127,8 +130,19 @@ final class AccountBuilderTest extends TestCase
                 return self::KEYS[$code] ?? null;
             }
 
+            /** Companies with an address, for the miscellaneous payers' lists. */
+            private const ADDRESSED = [
+                66 => ['WASHINGTON NATIONAL', 'PO BOX 66904', 'CHICAGO', 'IL', '60666'],
+                694 => ['WASHINGTON NATIONAL', 'PO BOX 2034', 'SPRINGFIELD', 'IN', '46082-2034'],
+                950 => ['COLONIAL PENN LIFE', 'PO BOX 1935', 'SPRINGFIELD', 'IN', '46082'],
+            ];
+
             public function companyById(int $id): ?PayerCompany
             {
+                if (isset(self::ADDRESSED[$id])) {
+                    [$name, $street, $city, $state, $zip] = self::ADDRESSED[$id];
+                    return new PayerCompany($id, true, 'A', $name, $street, $city, $state, $zip);
+                }
                 return isset(self::COMPANIES[$id]) ? new PayerCompany($id, true, self::COMPANIES[$id], 'COMPANY ' . $id) : null;
             }
 
@@ -136,6 +150,23 @@ final class AccountBuilderTest extends TestCase
             {
                 $key = $this->insuranceKeyForRrmcCode($rrmcCode);
                 return $key === null ? null : $this->companyById((int) $key);
+            }
+
+            public function searchCompanies(array $nameWords, array $streetNumbers, string $zip): array
+            {
+                $found = [];
+                foreach (array_keys(self::ADDRESSED) as $id) {
+                    $company = $this->companyById($id);
+                    if ($company === null) {
+                        continue;
+                    }
+                    $named = array_filter($nameWords, static fn(string $word): bool => str_contains($company->name, $word)) !== [];
+                    $numbered = array_filter($streetNumbers, static fn(string $number): bool => str_contains($company->street, $number)) !== [];
+                    if ($named || $numbered || ($zip !== '' && str_starts_with($company->zip, $zip))) {
+                        $found[] = $company;
+                    }
+                }
+                return $found;
             }
         };
         $accounts = new class ($test) implements AccountFile {
@@ -160,6 +191,11 @@ final class AccountBuilderTest extends TestCase
             public function currentPrimary(string $pubpid): ?PriorPrimary
             {
                 return $this->test->prior($pubpid);
+            }
+
+            public function currentSecondary(string $pubpid): ?int
+            {
+                return $this->test->secondary($pubpid);
             }
         };
         $doctors = new class ($test) implements ReferringDoctors {
@@ -192,9 +228,9 @@ final class AccountBuilderTest extends TestCase
                 return in_array($this->test->answer($question), ['y', 'Y', ''], true);
             }
 
-            public function ask(string $question): string
+            public function ask(string $question, ?string $default = null): string
             {
-                return $this->test->answer($question);
+                return $this->test->answer($question . ($default === null ? '' : ' [' . $default . ']'));
             }
 
             public function choose(string $question, array $choices): int
@@ -232,6 +268,11 @@ final class AccountBuilderTest extends TestCase
     public function prior(string $pubpid): ?PriorPrimary
     {
         return $this->history[$pubpid] ?? null;
+    }
+
+    public function secondary(string $pubpid): ?int
+    {
+        return $this->secondaries[$pubpid] ?? null;
     }
 
     /**
@@ -372,11 +413,12 @@ final class AccountBuilderTest extends TestCase
     #[Test]
     public function aReplacementPrimaryGivenByTheBillerIsStored(): void
     {
-        $this->answers = ['n', 'abc', '44'];
+        $this->answers = ['n', '999', 'abc', '44'];
         $account = self::built($this->builder()->build(self::file(['p1.code' => '00433'])));
 
         $this->assertSame(['044', 'A'], [$account->prins, $account->prassign]);
-        $this->assertContains('warning: BAD', $this->shown);
+        $this->assertContains('warning: BAD', $this->shown, 'an id that is no company');
+        $this->assertContains('warning: NO INSURANCE COMPANY NAMED ABC', $this->shown, 'a name no company has');
         $this->assertContains('notice: COMPANY 44', $this->shown);
     }
 
@@ -387,7 +429,95 @@ final class AccountBuilderTest extends TestCase
         $account = self::built($this->builder()->build(self::file(['p2.code' => '00698'])));
 
         $this->assertSame(['091', ''], [$account->seins, $account->seassign]);
-        $this->assertStringStartsWith('ask: MEDICARE PATIENT DOE, JANE Q', $this->shown[1]);
+        $this->assertSame('notice: No insurance company on this site matches the name or address RRMC sent.', $this->shown[1]);
+        $this->assertStringStartsWith('ask: MEDICARE PATIENT DOE, JANE Q', $this->shown[2]);
+        $this->assertStringEndsWith('ENTER 2NDARY INS CODE (ID, OR A NAME TO SEARCH)', $this->shown[2], 'no default without a match');
+    }
+
+    /**
+     * @return array<string, string> a miscellaneous secondary RRMC wrote out
+     */
+    private static function washingtonNational(): array
+    {
+        return [
+            'p2.code' => '00698',
+            'p2.name' => 'WASHINGTON NATIONAL',
+            'p2.street' => 'PO BOX 2034',
+            'p2.city' => 'SPRINGFIELD',
+            'p2.state' => 'IN',
+            'p2.zip' => '460822034',
+        ];
+    }
+
+    #[Test]
+    public function aMiscellaneousSecondaryOffersTheCompanyWithRrmcsAddress(): void
+    {
+        $this->answers = [''];
+        $account = self::built($this->builder()->build(self::file(self::washingtonNational())));
+
+        $this->assertSame('694', $account->seins);
+        $this->assertSame(
+            "notice: Insurance companies on this site:\n"
+                . "    694  WASHINGTON NATIONAL, PO BOX 2034, SPRINGFIELD IN 46082-2034  <- best match\n"
+                . "     66  WASHINGTON NATIONAL, PO BOX 66904, CHICAGO IL 60666\n"
+                . "    950  COLONIAL PENN LIFE, PO BOX 1935, SPRINGFIELD IN 46082",
+            $this->shown[1],
+            'the same box first, then the same name, then the same ZIP'
+        );
+        $this->assertStringEndsWith('(ID, OR A NAME TO SEARCH) [694]', $this->shown[2]);
+    }
+
+    #[Test]
+    public function thePatientsCurrentSecondaryIsTheDefault(): void
+    {
+        $this->secondaries['123456'] = 950;
+        $this->answers = [''];
+        $account = self::built($this->builder()->build(self::file(self::washingtonNational())));
+
+        $this->assertSame('950', $account->seins);
+        $this->assertStringStartsWith("notice: Insurance companies on this site:\n    950  COLONIAL PENN LIFE, PO BOX 1935, SPRINGFIELD IN 46082  <- current secondary\n    694", $this->shown[1]);
+        $this->assertStringNotContainsString('best match', $this->shown[1], 'the current one is the default');
+        $this->assertStringEndsWith('[950]', $this->shown[2]);
+    }
+
+    #[Test]
+    public function aNameTypedAtTheQuestionIsSearched(): void
+    {
+        $this->answers = ['colonial', ''];
+        $account = self::built($this->builder()->build(self::file(['p2.code' => '00698'])));
+
+        $this->assertSame('950', $account->seins);
+        $this->assertContains("notice: Insurance companies on this site:\n    950  COLONIAL PENN LIFE, PO BOX 1935, SPRINGFIELD IN 46082  <- best match", $this->shown);
+        $this->assertStringEndsWith('[950]', $this->shown[array_key_last($this->shown) - 1], 'one company found is the default');
+    }
+
+    #[Test]
+    public function twoCompaniesWithTheNameAreListedWithoutADefault(): void
+    {
+        $this->answers = ['washington', '66'];
+        $account = self::built($this->builder()->build(self::file(['p2.code' => '00698'])));
+
+        $this->assertSame('066', $account->seins);
+        $this->assertContains("notice: Insurance companies on this site:\n     66  WASHINGTON NATIONAL, PO BOX 66904, CHICAGO IL 60666\n    694  WASHINGTON NATIONAL, PO BOX 2034, SPRINGFIELD IN 46082-2034", $this->shown);
+    }
+
+    #[Test]
+    public function aPrimaryTurnedDownIsListedButNotTheDefault(): void
+    {
+        $existing = new AccountRecord();
+        $existing->actno = '00123456';
+        $this->accounts['00123456'] = $existing;
+        $this->history['123456'] = new PriorPrimary(42, '950');
+        $this->answers = ['n', ''];
+        $account = self::built($this->builder()->build(self::file([
+            'p1.code' => '00433',
+            'p1.name' => 'WASHINGTON NATIONAL',
+            'p1.street' => 'PO BOX 2034',
+            'p1.zip' => '46082',
+        ])));
+
+        $this->assertSame('694', $account->prins);
+        $this->assertStringStartsWith("notice: Insurance companies on this site:\n    950  COLONIAL PENN LIFE, PO BOX 1935, SPRINGFIELD IN 46082  <- current primary\n    694  WASHINGTON NATIONAL, PO BOX 2034, SPRINGFIELD IN 46082-2034  <- best match", $this->shown[2]);
     }
 
     #[Test]

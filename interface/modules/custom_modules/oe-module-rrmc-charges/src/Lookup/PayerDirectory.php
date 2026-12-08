@@ -34,4 +34,16 @@ interface PayerDirectory
      * in the hospital file or its key names no insurance company.
      */
     public function companyForRrmcCode(string $rrmcCode): ?PayerCompany;
+
+    /**
+     * Active insurance companies whose name has any of the words, whose first
+     * address line has any of the numbers, or whose ZIP starts with the ZIP:
+     * the candidates step 3 offers for one of RRMC's miscellaneous payers.
+     *
+     * @param list<string> $nameWords
+     * @param list<string> $streetNumbers
+     * @param string $zip five digits, or '' for none
+     * @return list<PayerCompany> at most 200
+     */
+    public function searchCompanies(array $nameWords, array $streetNumbers, string $zip): array;
 }
