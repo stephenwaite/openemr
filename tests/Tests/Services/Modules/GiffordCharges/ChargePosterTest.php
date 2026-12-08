@@ -1371,6 +1371,89 @@ class ChargePosterTest extends TestCase
         $this->assertSame(['that line is no longer held'], $review->choosePayer($later, 2, $this->companyId, 7, $now));
     }
 
+    public function testTheGenericCommercialPayerBehindMedicarePostsAndStaysOffTheClaim(): void
+    {
+        $this->billElectronically();
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 2 WHERE `id` = ?', [$this->companyId]);
+        // GENCOMM's company, as on 2400: no address.
+        $this->paperCompanyId = QueryUtils::generateId();
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO `insurance_companies` (`id`, `name`, `cms_id`, `ins_type_code`) VALUES (?, ?, '', 17)",
+            [$this->paperCompanyId, 'Generic ' . $this->token]
+        );
+        $payers = new PayerMap();
+        $before = $payers->insuranceCompanyId('GENCOMM');
+        $payers->set('GENCOMM', $this->paperCompanyId, new \DateTimeImmutable(self::NOW));
+        try {
+            [$lineId] = $this->stage([$this->row([
+                'ins2_rank' => '2',
+                'ins2_mnemonic' => 'GENCOMM',
+                'ins2_payer_name' => 'GENERIC COMMERCIAL',
+                'ins2_member_id' => 'G-' . $this->token,
+                'ins2_sub_name' => 'Testpatient, Ann',
+                'ins2_sub_dob' => '03/25/1964',
+                'ins2_sub_gender' => 'F',
+                'ins2_relate' => '18',
+            ])]);
+
+            $this->post();
+
+            $line = $this->line($lineId);
+            $this->assertSame('posted', $line['status'], 'no generic payer hold and no address hold');
+            $this->assertSame(
+                [['primary', (string) $this->companyId], ['secondary', (string) $this->paperCompanyId]],
+                array_map(self::text2(...), QueryUtils::fetchRecords(
+                    "SELECT `type`, `provider` FROM `insurance_data` WHERE `pid` = ? AND `provider` NOT IN ('', '0') ORDER BY `type`",
+                    [$line['pid']]
+                )),
+                'the balance waits for a secondary'
+            );
+            $claim = $this->claimSegments(self::int($line['pid']), self::int($line['encounter']));
+            $this->assertSame([], array_values(array_filter($claim, static fn (string $s): bool => str_starts_with($s, 'SBR*S') || str_starts_with($s, 'OI*'))), 'no other payer loop');
+            $this->assertStringNotContainsString('G-' . $this->token, implode('~', $claim));
+
+            // With an address it is a payer the claim can name, and the loop is there.
+            $this->giveAddress($this->paperCompanyId);
+            $claim = $this->claimSegments(self::int($line['pid']), self::int($line['encounter']));
+            $this->assertNotSame([], array_values(array_filter($claim, static fn (string $s): bool => str_starts_with($s, 'SBR*S'))));
+        } finally {
+            if ($before === null) {
+                QueryUtils::sqlStatementThrowException("DELETE FROM `gifford_payer_map` WHERE `mnemonic` = 'GENCOMM'");
+            } else {
+                $payers->set('GENCOMM', $before, new \DateTimeImmutable(self::NOW));
+            }
+        }
+    }
+
+    public function testAGenericPayerBehindAPayerOtherThanMedicareStillHolds(): void
+    {
+        $this->paperCompanyId = QueryUtils::generateId();
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO `insurance_companies` (`id`, `name`, `cms_id`, `ins_type_code`) VALUES (?, ?, '', 17)",
+            [$this->paperCompanyId, 'Generic ' . $this->token]
+        );
+        $payers = new PayerMap();
+        $before = $payers->insuranceCompanyId('GENCOMM');
+        $payers->set('GENCOMM', $this->paperCompanyId, new \DateTimeImmutable(self::NOW));
+        try {
+            [$lineId] = $this->stage([$this->row([
+                'ins2_rank' => '2',
+                'ins2_mnemonic' => 'GENCOMM',
+                'ins2_payer_name' => 'GENERIC COMMERCIAL',
+                'ins2_member_id' => 'G-' . $this->token,
+                'ins2_relate' => '18',
+            ])]);
+            $this->post();
+            $this->assertSame('held', $this->line($lineId)['status']);
+        } finally {
+            if ($before === null) {
+                QueryUtils::sqlStatementThrowException("DELETE FROM `gifford_payer_map` WHERE `mnemonic` = 'GENCOMM'");
+            } else {
+                $payers->set('GENCOMM', $before, new \DateTimeImmutable(self::NOW));
+            }
+        }
+    }
+
     public function testAnAccidentVisitWithNoAccidentDateIsHeldUntilAPersonPostsItAnyway(): void
     {
         [$lineId] = $this->stage([$this->row(['enc_workcomp' => 'Y'])]);

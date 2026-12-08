@@ -91,6 +91,11 @@ final readonly class GiffordClaimRules implements Claim837PRules
 
     public function sendsOtherPayer(Claim $claim, int $ins): bool
     {
+        // A payer with no address is Gifford's catch-all commercial plan behind Medicare
+        // (Post\GenericPayers::crossesOver): no real payer to name, and Medicare crosses over.
+        if (self::isGiffordEncounter($claim, $this->giffordFacilityId) && $claim->payerStreet($ins) === '') {
+            return false;
+        }
         return $this->inner->sendsOtherPayer($claim, $ins);
     }
 
