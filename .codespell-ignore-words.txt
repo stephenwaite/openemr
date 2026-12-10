@@ -31,6 +31,7 @@ bu
 callbck
 calle
 datea
+datee
 ded
 dirct
 dorp
@@ -72,6 +73,7 @@ assertin
 # Proper names (citations, authors, sample data)
 captian
 cartledge
+cna
 hart
 kake
 nast
