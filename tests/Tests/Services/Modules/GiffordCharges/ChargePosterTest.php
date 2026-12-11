@@ -2338,7 +2338,7 @@ class ChargePosterTest extends TestCase
             'chg_dos' => $day, 'enc_admit_date' => $day, 'encounter_num' => "GH-$letter" . $this->token, 'chg_accession' => $accession($letter),
         ];
         $other = ['pat_mrn' => $this->mrn . 'N'];
-        [$screen, $mammogram, $ultrasound, $kept, $sameDay, $negative, $late] = $this->stage([
+        [$screen, $mammogram, $ultrasound, $kept, $sameDay, $negative, $late, $views] = $this->stage([
             // Read as incomplete: the left diagnostic mammogram twelve days on is its call
             // back, and so are the ultrasounds after that.
             $this->row(['chg_cpt' => '77067', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM]
@@ -2353,6 +2353,8 @@ class ChargePosterTest extends TestCase
             $this->row(['chg_cpt' => '77067', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM, 'encounter_num' => 'GH-E' . $this->token, 'chg_accession' => $accession('E')]
                 + $other + $read('IMPRESSION: Negative. BI-RADS Category 1.')),
             $this->row(['chg_cpt' => '77065', 'chg_mod1' => 'RT', 'enc_dx_codes' => $lump] + $other + $later('F', '09/01/2026') + $benign),
+            // Additional views charged under the screening code, one side: a call back too.
+            $this->row(['chg_cpt' => '77067', 'chg_mod1' => '52', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM] + $later('H', '09/04/2026') + $benign),
         ]);
         $before = $dx->tally();
         // The report read the mammogram's own finding and nothing held it back: agreed.
@@ -2363,6 +2365,7 @@ class ChargePosterTest extends TestCase
         $this->assertTrue($dx->followsIncompleteScreening($accession('B'), ['77065']));
         $this->assertTrue($dx->followsIncompleteScreening($accession('C'), ['76642']));
         $this->assertFalse($dx->followsIncompleteScreening($accession('F'), ['77065']));
+        $this->assertTrue($dx->followsIncompleteScreening($accession('H'), ['77067']));
         // Not the screening itself, not another kind of exam, not an accession no file has.
         $this->assertFalse($dx->followsIncompleteScreening($accession('A'), ['77067']));
         $this->assertFalse($dx->followsIncompleteScreening($accession('B'), ['77065', $this->code]));
@@ -2376,9 +2379,10 @@ class ChargePosterTest extends TestCase
         $this->assertSame([DxRule::CALL_BACK], $dx->codesFor($accession('C')));
         $this->assertSame([$pain], $dx->codesFor($accession('D')));
         $this->assertNull($dx->codesFor($accession('F')));
+        $this->assertSame([DxRule::CALL_BACK], $dx->codesFor($accession('H')));
         $after = $dx->tally();
         $this->assertSame(
-            [2, 0, 2, 1],
+            [3, 0, 2, 1],
             [
                 $after['call_back'] - $before['call_back'], $after['agreed'] - $before['agreed'], $after['exam'] - $before['exam'],
                 $after['confirmed'] - $before['confirmed'],
@@ -2404,6 +2408,10 @@ class ChargePosterTest extends TestCase
         $this->assertSame([['ICD10', $callBack, ''], ['ICD10', $lump, ''], ['CPT4', '77065', "ICD10|$callBack:ICD10|$lump:"]], $this->billed($mammogram));
         $this->assertStringContainsString('LT', $this->billedModifier($mammogram));
         $this->assertSame([['ICD10', $callBack, ''], ['CPT4', '76642', "ICD10|$callBack:"]], $this->billed($ultrasound));
+        // So is the modifier: the one-sided additional views keep the screening code and 52.
+        $this->assertSame('posted', self::text($this->line($views)['status']));
+        $this->assertSame([['ICD10', $callBack, ''], ['CPT4', '77067', "ICD10|$callBack:"]], $this->billed($views));
+        $this->assertStringContainsString('52', $this->billedModifier($views));
         // The call back's code is not offered for the other exam of that day.
         $waiting = array_values(array_filter($dx->pending(), fn ($p): bool => $p->accession === $accession('G')));
         $this->assertSame([[]], array_map(static fn ($p): array => $p->sameDay, $waiting));

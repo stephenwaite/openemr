@@ -107,8 +107,10 @@ final class DxRuleTest extends TestCase
         $this->assertNull(DxRule::byExam(['77066'], ['Z12.31'], []));
         $this->assertSame(['Z12.31'], DxRule::byExam(['77063', '77067'], ['Z12.31'], [])?->codes);
         $this->assertSame(DxRule::EXAM_SOURCE, DxRule::byExam(['77067'], [], [])?->exam);
-        // A screening is one whatever its last screening was read as.
-        $this->assertSame(['Z12.31', 'R92.8'], DxRule::byExam(['77067'], ['R92.8'], [], true)?->codes);
+        // With or without a second code from Gifford, when no incomplete screening came before.
+        $this->assertSame(['Z12.31', 'R92.8'], DxRule::byExam(['77067'], ['R92.8'], [])?->codes);
+        // R92.8 is not in the site's code set: the screening code is all the exam can say.
+        $this->assertSame(['Z12.31'], DxRule::byExam(['77067'], ['Z12.31'], ['R92.8'], true)?->codes);
     }
 
     /**
@@ -126,6 +128,8 @@ final class DxRuleTest extends TestCase
             'the screening code never follows' => [['77065'], ['Z12.31', 'N64.4'], [], true, ['R92.8', 'N64.4']],
             'only the screening code from Gifford' => [['77065'], ['Z12.31'], [], true, ['R92.8']],
             'an invalid code from Gifford is passed over' => [['77065'], ['Q99.9Z', 'N63.20'], ['Q99.9Z'], true, ['R92.8', 'N63.20']],
+            'additional views under the screening code' => [['77067'], ['Z12.31'], [], true, ['R92.8']],
+            'the screening code with its 3-D add-on' => [['77063', '77067'], ['Z12.31', 'N63.10'], [], true, ['R92.8', 'N63.10']],
             'the screening was not read as incomplete' => [['77065'], ['R92.1'], [], false, null],
             'another exam on the accession' => [['77065', '71046'], ['R92.1'], [], true, null],
             'the add-on alone' => [['G0279'], ['R92.1'], [], true, null],

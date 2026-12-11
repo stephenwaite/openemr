@@ -29,7 +29,9 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\VaCommunityCare;
  * the practice's own coding screen has always auto-coded it. So does a screening call
  * back: the additional imaging after a screening mammogram read as BI-RADS 0, which the
  * Vermont payers cover as part of the screening only with an abnormal-mammogram
- * diagnosis first (Blue Cross VT provider handbook, section 6.7D).
+ * diagnosis first (Vermont DFR insurance bulletin 200, for every Vermont plan; Blue Cross
+ * VT provider handbook, section 6.7D). The additional views may come under the screening
+ * code itself, with modifier 52 when one-sided, as the bulletin has it.
  */
 final class DxRule
 {
@@ -125,9 +127,10 @@ final class DxRule
      * and no coder; null when the exam does not say. A screening mammogram (every
      * procedure code on the accession is the screening or its 3-D add-on) posts with
      * Z12.31, then the first other code Gifford sent that is valid for coding (a family
-     * history, say). A screening call back (isCallBackExam(), after a screening read as
-     * BI-RADS 0) posts with R92.8, then the first other valid code Gifford sent that is
-     * not the screening code: the procedure code and the side stay as Gifford sent them.
+     * history, say). A screening call back (isCallBackExam() or the screening codes
+     * again, after a screening read as BI-RADS 0) posts with R92.8, then the first other
+     * valid code Gifford sent that is not the screening code: the procedure code, the
+     * modifier and the side stay as Gifford sent them.
      *
      * @param list<string> $cpts the accession's procedure codes
      * @param list<string> $gifford the codes Gifford sent for the visit
@@ -137,15 +140,31 @@ final class DxRule
      */
     public static function byExam(array $cpts, array $gifford, array $invalid, bool $followsIncompleteScreening = false): ?DxDecision
     {
-        if ($cpts !== [] && array_diff($cpts, self::SCREENING_MAMMOGRAM_CPTS) === [] && !in_array(self::SCREENING_MAMMOGRAM, $invalid, true)) {
-            return DxDecision::exam(self::withSecond(self::SCREENING_MAMMOGRAM, $gifford, $invalid, []), self::EXAM_SOURCE);
-        }
-        if ($followsIncompleteScreening && self::isCallBackExam($cpts) && !in_array(self::CALL_BACK, $invalid, true)) {
+        // The call back first: additional views charged under the screening code are one too.
+        if (
+            $followsIncompleteScreening
+            && (self::isCallBackExam($cpts) || self::isScreeningMammogram($cpts))
+            && !in_array(self::CALL_BACK, $invalid, true)
+        ) {
             // A screening code is never a call back's diagnosis.
             return DxDecision::exam(self::withSecond(self::CALL_BACK, $gifford, $invalid, [self::SCREENING_MAMMOGRAM]), self::CALL_BACK_SOURCE);
         }
+        if (self::isScreeningMammogram($cpts) && !in_array(self::SCREENING_MAMMOGRAM, $invalid, true)) {
+            return DxDecision::exam(self::withSecond(self::SCREENING_MAMMOGRAM, $gifford, $invalid, []), self::EXAM_SOURCE);
+        }
 
         return null;
+    }
+
+    /**
+     * Whether every procedure code on the accession is the screening mammogram or its 3-D
+     * add-on.
+     *
+     * @param list<string> $cpts the accession's procedure codes
+     */
+    public static function isScreeningMammogram(array $cpts): bool
+    {
+        return $cpts !== [] && array_diff($cpts, self::SCREENING_MAMMOGRAM_CPTS) === [];
     }
 
     /**
