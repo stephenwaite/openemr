@@ -163,9 +163,18 @@ final class CmsvtClaimRules extends DefaultClaim837PRules
         return '';
     }
 
+    /**
+     * MVP gets the rendering provider on each line, except a line whose
+     * rendering provider is the billing provider: MVP denies a 2420A that
+     * repeats loop 2010AA.
+     */
     public function sendsLineRenderingProvider(Claim $claim, int $prockey, bool $default): bool
     {
-        return $default || self::str($claim->payerID()) === self::RENDERING_PROVIDER_PER_LINE;
+        if ($default) {
+            return true;
+        }
+        return self::str($claim->payerID()) === self::RENDERING_PROVIDER_PER_LINE
+            && self::str($claim->providerNPI($prockey)) !== self::str($claim->billingFacilityNPI());
     }
 
     public function sendsNdc(Claim $claim, int $prockey): bool

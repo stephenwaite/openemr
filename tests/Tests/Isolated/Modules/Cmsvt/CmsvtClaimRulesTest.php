@@ -71,6 +71,7 @@ namespace OpenEMR\Tests\Isolated\Modules\Cmsvt {
             $claim->method('diagArray')->willReturn($spec['diags'] ?? []);
             $claim->method('billingFacilityNPI')->willReturn($spec['billingNpi'] ?? '1111111111');
             $claim->method('facilityNPI')->willReturn($spec['facilityNpi'] ?? '1111111111');
+            $claim->method('providerNPI')->willReturn($spec['providerNpi'] ?? '2222222222');
             $claim->method('facilityPOS')->willReturn($spec['pos'] ?? '11');
             $claim->method('priorAuth')->willReturn($spec['priorAuth'] ?? '');
             $claim->method('x12_sender_id')->willReturn('CMSTEST        ');
@@ -204,6 +205,13 @@ namespace OpenEMR\Tests\Isolated\Modules\Cmsvt {
             $this->assertTrue($rules->sendsClia($this->claim(['claimTypes' => ['CI'], 'lines' => [['81002', '']]])));
             $this->assertFalse($rules->sendsClia($this->claim(['claimTypes' => ['CI'], 'lines' => [['99213', '']]])));
             $this->assertTrue($rules->sendsLineRenderingProvider($this->claim(['payerIds' => ['14165']]), 0, false));
+            // MVP denies a 2420A that repeats the billing provider (2010AA).
+            $this->assertFalse($rules->sendsLineRenderingProvider(
+                $this->claim(['payerIds' => ['14165'], 'billingNpi' => '3333333333', 'providerNpi' => '3333333333']),
+                0,
+                false
+            ));
+            $this->assertFalse($rules->sendsLineRenderingProvider($this->claim(['payerIds' => ['87726']]), 0, false));
             $this->assertFalse($rules->sendsServiceFacility($this->claim(['billingNpi' => '1', 'facilityNpi' => '1']), true));
             $this->assertTrue($rules->sendsServiceFacility($this->claim(['billingNpi' => '1', 'facilityNpi' => '2']), false));
             $this->assertSame('CMSTEST', $rules->submitterIdentifier($this->claim([])));
