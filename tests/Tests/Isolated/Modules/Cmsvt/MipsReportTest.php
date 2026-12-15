@@ -2,7 +2,7 @@
 
 /**
  * Isolated tests for the MIPS quality measures report: status rules, the 039, 176,
- * 178, 180, 410 and 509 measures, the shared counts and rates, the site's measure list
+ * 178, 180, 410, 485 and 509 measures, the shared counts and rates, the site's measure list
  * and the site switch for the menu.
  *
  * @package   OpenEMR
@@ -40,6 +40,7 @@ namespace OpenEMR\Tests\Isolated\Modules\Cmsvt {
     use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure178;
     use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure180;
     use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure410;
+    use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure485;
     use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure509;
     use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\RheumatoidArthritisMeasure;
     use Cmsvt\OpenEMR\Modules\Customizations\Mips\MipsCodeEntry;
@@ -205,6 +206,82 @@ namespace OpenEMR\Tests\Isolated\Modules\Cmsvt {
             $this->assertSame(['all' => 1, 'denominator' => 1], $counts['Met (M1003)']);
             $this->assertSame(['all' => 1, 'denominator' => 0], $counts['Not Met (M1005)']);
             $this->assertSame([Measure176::NO_G2182 => 1, Measure176::PRIOR_THERAPY => 1], $report->flagCounts());
+        }
+
+        #[Test]
+        public function measure485CountsEachFollowUpVisit(): void
+        {
+            $data = new MipsData(
+                [self::patient(30, 'Aitch'), self::patient(31, 'Bitch'), self::patient(32, 'Citch')],
+                [
+                    // Newest first, as the repository returns them.
+                    self::visit(30, 1004, '2026-09-01'),
+                    self::visit(30, 1003, '2026-07-01'),
+                    self::visit(30, 1002, '2026-05-01'),
+                    self::visit(30, 1001, '2026-02-01'),
+                    self::visit(31, 1102, '2026-06-01'),
+                    self::visit(31, 1101, '2026-03-01'),
+                    self::visit(32, 1201, '2026-04-01'),   // one visit: not listed
+                ],
+                [
+                    self::code(30, 1001, 'M1196', '2026-02-01'),
+                    self::code(30, 1002, 'M1197', '2026-05-01'),
+                    self::code(30, 1003, 'M1198', '2026-07-01'),
+                    self::code(30, 1004, 'M1197', '2026-09-01'),
+                    self::code(30, 1004, 'M1198', '2026-09-01'),
+                    // Patient 31: M1196 on the follow-up, a numerator code on the index visit.
+                    self::code(31, 1101, 'M1197', '2026-03-01'),
+                    self::code(31, 1102, 'M1196', '2026-06-01'),
+                ],
+            );
+            $report = (new Measure485())->build(new MipsPeriod(2026), $data);
+
+            $this->assertCount(2, $report->patients);
+            [$a, $b] = $report->patients;
+            $this->assertTrue($a->inDenominator);
+            $this->assertSame(['2026-02-01'], $a->columns['Index Visit']);
+            $this->assertSame([
+                '2026-05-01: Met (M1197)',
+                '2026-07-01: Not Met (M1198)',
+                '2026-09-01: ' . MipsStatus::CONFLICTING,
+            ], $a->columns['Follow-up Visits']);
+            $this->assertSame('1 Met (M1197), 1 Not Met (M1198), 1 ' . MipsStatus::CONFLICTING, $a->statuses['numerator']->label);
+            $this->assertSame(MipsRole::Missing, $a->statuses['numerator']->role);
+            $this->assertSame([], $a->flags);
+
+            $this->assertFalse($b->inDenominator);
+            $this->assertSame([Measure485::M1196_NOT_ON_INDEX, Measure485::NUMERATOR_ON_INDEX], $b->flags);
+            $this->assertSame(MipsStatus::NOT_REPORTED, $b->visitStatuses['numerator'][1102]->label);
+
+            $criterion = $report->criteria[0];
+            $this->assertTrue($criterion->perVisit);
+            $counts = $report->counts($criterion);
+            $this->assertSame(['all' => 1, 'denominator' => 1], $counts['Met (M1197)']);
+            $this->assertSame(['all' => 1, 'denominator' => 1], $counts['Not Met (M1198)']);
+            $this->assertSame(['all' => 1, 'denominator' => 1], $counts[MipsStatus::CONFLICTING]);
+            $this->assertSame(['all' => 1, 'denominator' => 0], $counts[MipsStatus::NOT_REPORTED]);
+            // Denominator follow-ups: 3, of which 2 reported; 1 Met of 2 scored.
+            $this->assertSame(66.67, $report->completeness($criterion));
+            $this->assertSame(50.0, $report->performanceRate($criterion));
+            $this->assertSame('Met (M1197)', $report->visitLabel($a, $criterion, 1002));
+            $this->assertSame('', $report->visitLabel($a, $criterion, 1001), 'The index visit is not a case');
+        }
+
+        #[Test]
+        public function measure485WithoutFollowUpOrM1196(): void
+        {
+            $data = new MipsData(
+                [self::patient(33, 'Ditch')],
+                [self::visit(33, 1302, '2026-08-01'), self::visit(33, 1301, '2026-08-01')],
+                [],
+            );
+            $report = (new Measure485())->build(new MipsPeriod(2026), $data);
+
+            $patient = $report->patients[0];
+            $this->assertSame(['2026-08-01'], $patient->columns['Index Visit'], 'Same day: the lower encounter is the index');
+            $this->assertSame([1302], array_keys($patient->visitStatuses['numerator']));
+            $this->assertSame([Measure485::NO_M1196], $patient->flags);
+            $this->assertNull($report->completeness($report->criteria[0]));
         }
 
         #[Test]
@@ -387,14 +464,14 @@ namespace OpenEMR\Tests\Isolated\Modules\Cmsvt {
         #[Test]
         public function measuresAreFoundByNumber(): void
         {
-            $this->assertSame(['039', '176', '178', '180', '410', '509'], self::ids(MipsMeasures::all()));
+            $this->assertSame(['039', '176', '178', '180', '410', '485', '509'], self::ids(MipsMeasures::all()));
             $this->assertSame('410', MipsMeasures::find('410')->id());
             $this->assertSame('039', MipsMeasures::find('nope')->id());
 
             $this->assertSame(['176', '410', '509'], self::ids(MipsMeasures::enabled('176,410,509')));
             $this->assertSame(['178', '180'], self::ids(MipsMeasures::enabled(' 180, 178 ')));
-            $this->assertSame(['039', '176', '178', '180', '410', '509'], self::ids(MipsMeasures::enabled('')));
-            $this->assertSame(['039', '176', '178', '180', '410', '509'], self::ids(MipsMeasures::enabled('999')));
+            $this->assertSame(['039', '176', '178', '180', '410', '485', '509'], self::ids(MipsMeasures::enabled('')));
+            $this->assertSame(['039', '176', '178', '180', '410', '485', '509'], self::ids(MipsMeasures::enabled('999')));
             $this->assertSame(['039', '178', '180'], self::ids(MipsMeasures::enabled('039,178,180')));
 
             $rheum = MipsMeasures::enabled('178,180');

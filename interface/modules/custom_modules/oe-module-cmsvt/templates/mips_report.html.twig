@@ -73,7 +73,11 @@
     {% for criterion in report.criteria %}
         <table class="table table-sm table-bordered w-auto mr-4">
             <thead class="thead-light">
-                <tr><th>{{ criterion.label|text }}</th><th>{{ 'All Listed'|xlt }}</th><th>{{ 'In Denominator'|xlt }}</th></tr>
+                {% if criterion.perVisit %}
+                    <tr><th>{{ criterion.label|text }}</th><th>{{ 'Visits, All Listed'|xlt }}</th><th>{{ 'Visits, In Denominator'|xlt }}</th></tr>
+                {% else %}
+                    <tr><th>{{ criterion.label|text }}</th><th>{{ 'All Listed'|xlt }}</th><th>{{ 'In Denominator'|xlt }}</th></tr>
+                {% endif %}
             </thead>
             {% for label, count in report.counts(criterion) %}
                 <tr><td>{{ label|text }}</td><td>{{ count.all|text }}</td><td>{{ count.denominator|text }}</td></tr>
@@ -136,6 +140,7 @@
                 <th>{{ 'Encounter ID'|xlt }}</th>
                 <th>{{ 'Visit Codes'|xlt }}</th>
                 <th>{{ 'Measure Codes on This Fee Sheet'|xlt }}</th>
+                {% for criterion in report.criteria %}{% if criterion.perVisit %}<th>{{ criterion.label|text }}</th>{% endif %}{% endfor %}
                 <th>{{ measure.diagnosisLabel()|text }}</th>
             </tr>
         </thead>
@@ -151,6 +156,10 @@
                     <td>{{ encounter.encounter|text }}</td>
                     <td>{{ encounter.visitCodes|text }}</td>
                     <td class="codes">{{ m.list(encounter.measureCodes) }}</td>
+                    {% for criterion in report.criteria %}{% if criterion.perVisit %}
+                        {% set visit = patient.visitStatuses[criterion.key][encounter.encounter] ?? null %}
+                        <td>{% if visit is null %}<span class="text-muted">&mdash;</span>{% else %}{{ m.status(visit, criterion) }}{% endif %}</td>
+                    {% endif %}{% endfor %}
                     <td>{{ patient.dxHistory|text }}</td>
                 </tr>
             {% endfor %}

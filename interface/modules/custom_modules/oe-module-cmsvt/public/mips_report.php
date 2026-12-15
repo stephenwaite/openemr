@@ -69,6 +69,12 @@ if ($export === 'csv' || $export === 'csv_tracking') {
         foreach ($report->patients as $patient) {
             $statuses = $report->statusLabels($patient);
             foreach ($patient->encounters as $encounter) {
+                // A per-visit criterion shows this visit's status, not the patient's summary.
+                foreach ($report->criteria as $i => $criterion) {
+                    if ($criterion->perVisit) {
+                        $statuses[$i] = $report->visitLabel($patient, $criterion, $encounter->encounter);
+                    }
+                }
                 fputcsv($output, [
                     $patient->pid, $patient->lname, $patient->fname, $patient->mname, $patient->sex, $patient->dob,
                     $encounter->age, $encounter->date, $encounter->encounter, $encounter->visitCodes,

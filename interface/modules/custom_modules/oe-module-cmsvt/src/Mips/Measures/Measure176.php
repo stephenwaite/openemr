@@ -5,8 +5,9 @@
  * Response Modifier Therapy (2026 spec, v10.0).
  *
  * Lists patients 18 or older with a qualifying visit in the year whose visit reason
- * names a Table 1 therapy, or whose fee sheet has G2182, and who have psoriasis (L40)
- * billed in the year (the practice prescribes biologics only for psoriasis). Patients
+ * names a Table 1 therapy, or whose fee sheet has G2182, and who have a diagnosis the
+ * practice treats with biologics billed in the year: psoriasis (L40), other atopic
+ * dermatitis (L20.89), pruritus (L29.9) or hidradenitis suppurativa (L73.2). Patients
  * with G2182 in the year are the denominator.
  *
  * @package   OpenEMR
@@ -73,7 +74,9 @@ final readonly class Measure176 implements MipsMeasure
         'biologic',
     ];
 
-    private const PSORIASIS_DX = "b.code_type = 'ICD10' AND b.code LIKE 'L40%'";
+    /** Psoriasis, other atopic dermatitis, pruritus, hidradenitis suppurativa; with or without the dot. */
+    private const BIOLOGIC_DX = "b.code_type = 'ICD10' AND (b.code LIKE 'L40%'
+        OR b.code IN ('L20.89', 'L2089', 'L29.9', 'L299', 'L73.2', 'L732'))";
 
     public const PRIOR_THERAPY = 'Possible prior therapy in the 15 months before the start';
     public const NO_G2182 = 'G2182 not entered';
@@ -95,13 +98,13 @@ final readonly class Measure176 implements MipsMeasure
 
     public function diagnosisLabel(): string
     {
-        return 'Psoriasis Diagnosis History';
+        return 'Diagnosis History (L40, L20.89, L29.9, L73.2)';
     }
 
     public function notes(): array
     {
         return [
-            'Lists patients 18 or older with a qualifying visit whose visit reason names a biologic / immune response modifier (Table 1) or whose fee sheet has G2182, and who have psoriasis (L40) billed in the year. Patients with G2182 in the year are the denominator.',
+            'Lists patients 18 or older with a qualifying visit whose visit reason names a biologic / immune response modifier (Table 1) or whose fee sheet has G2182, and who have psoriasis (L40), other atopic dermatitis (L20.89), pruritus (L29.9) or hidradenitis suppurativa (L73.2) billed in the year. Patients with G2182 in the year are the denominator.',
             'The spec counts only a first course: no such therapy in the 15 months before the new start. "Prior Therapy" lists visits in that window whose reason names a therapy, and any earlier G2182; check the chart before entering G2182.',
             'TB test CPTs are for reference. IGRA and TST results usually arrive as lab results rather than on the fee sheet, so a blank column does not mean no test was done.',
         ];
@@ -148,7 +151,7 @@ final readonly class Measure176 implements MipsMeasure
              AND EXISTS (SELECT 1
                            FROM billing AS b
                            JOIN form_encounter AS fe_dx ON fe_dx.encounter = b.encounter AND fe_dx.pid = b.pid
-                          WHERE b.pid = p.pid AND b.activity = 1 AND " . self::PSORIASIS_DX . "
+                          WHERE b.pid = p.pid AND b.activity = 1 AND " . self::BIOLOGIC_DX . "
                             AND fe_dx.date BETWEEN ? AND ?)",
             [self::MIN_AGE, ...$therapyBinds, self::DENOMINATOR_CODE, $period->startTs(), $period->endTs()]
         );
@@ -157,7 +160,7 @@ final readonly class Measure176 implements MipsMeasure
         return new MipsData(
             MipsRows::patientsFromEncounters(
                 $encounters,
-                $repository->diagnosisHistory($pids, self::PSORIASIS_DX, $period->start(), $period->end())
+                $repository->diagnosisHistory($pids, self::BIOLOGIC_DX, $period->start(), $period->end())
             ),
             $encounters,
             $repository->trackedCodes(

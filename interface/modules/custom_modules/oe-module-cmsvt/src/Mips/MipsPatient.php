@@ -21,6 +21,8 @@ final readonly class MipsPatient
      * @param array<string, MipsStatus> $statuses criterion key => status
      * @param array<string, list<string>> $columns the measure's own columns, label => values
      * @param list<string> $flags things to review on the chart
+     * @param array<string, array<int, MipsStatus>> $visitStatuses for per-visit criteria:
+     *                                                criterion key => encounter => status
      */
     public function __construct(
         public int $pid,
@@ -35,6 +37,7 @@ final readonly class MipsPatient
         public array $statuses,
         public array $columns,
         public array $flags,
+        public array $visitStatuses = [],
     ) {
     }
 
@@ -44,6 +47,7 @@ final readonly class MipsPatient
      * @param array<string, MipsStatus> $statuses
      * @param array<string, list<string>> $columns
      * @param list<string> $flags
+     * @param array<string, array<int, MipsStatus>> $visitStatuses
      */
     public static function fromRow(
         array $row,
@@ -52,6 +56,7 @@ final readonly class MipsPatient
         array $statuses,
         array $columns,
         array $flags,
+        array $visitStatuses = [],
     ): self {
         return new self(
             MipsRows::int($row, 'pid'),
@@ -66,6 +71,7 @@ final readonly class MipsPatient
             $statuses,
             $columns,
             $flags,
+            $visitStatuses,
         );
     }
 }

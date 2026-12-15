@@ -58,7 +58,8 @@ final readonly class MipsReport
     }
 
     /**
-     * Patients per status of one criterion: all listed, and in the denominator.
+     * Patients per status of one criterion (visits, for a per-visit one): all
+     * listed, and in the denominator.
      *
      * @return array<string, array{all: int, denominator: int}>
      */
@@ -69,14 +70,23 @@ final readonly class MipsReport
             $counts[$status->label] = ['all' => 0, 'denominator' => 0];
         }
         foreach ($this->patients as $patient) {
-            $label = ($patient->statuses[$criterion->key] ?? MipsStatus::notReported())->label;
-            $counts[$label] ??= ['all' => 0, 'denominator' => 0];
-            $counts[$label]['all']++;
-            if ($patient->inDenominator) {
-                $counts[$label]['denominator']++;
+            foreach ($this->cases($patient, $criterion) as $status) {
+                $counts[$status->label] ??= ['all' => 0, 'denominator' => 0];
+                $counts[$status->label]['all']++;
+                if ($patient->inDenominator) {
+                    $counts[$status->label]['denominator']++;
+                }
             }
         }
         return $counts;
+    }
+
+    /**
+     * Status of one visit for a per-visit criterion; '' for a visit that is not a case.
+     */
+    public function visitLabel(MipsPatient $patient, MipsCriterion $criterion, int $encounter): string
+    {
+        return $patient->visitStatuses[$criterion->key][$encounter]->label ?? '';
     }
 
     /**
@@ -92,10 +102,18 @@ final readonly class MipsReport
         );
     }
 
-    /** Reported (Met + Exception + Not Met) over the denominator, as a percentage. */
+    /**
+     * Reported (Met + Exception + Not Met) over the denominator (its visits, for a
+     * per-visit criterion), as a percentage.
+     */
     public function completeness(MipsCriterion $criterion): ?float
     {
-        $denominator = $this->denominatorCount();
+        $denominator = 0;
+        foreach ($this->patients as $patient) {
+            if ($patient->inDenominator) {
+                $denominator += count($this->cases($patient, $criterion));
+            }
+        }
         if ($denominator === 0) {
             return null;
         }
@@ -113,12 +131,30 @@ final readonly class MipsReport
         return $scored === 0 ? null : round(100 * $met / $scored, 2);
     }
 
+    /**
+     * The patient's cases for a criterion: one status, or one per visit.
+     *
+     * @return list<MipsStatus>
+     */
+    private function cases(MipsPatient $patient, MipsCriterion $criterion): array
+    {
+        if ($criterion->perVisit) {
+            return array_values($patient->visitStatuses[$criterion->key] ?? []);
+        }
+        return [$patient->statuses[$criterion->key] ?? MipsStatus::notReported()];
+    }
+
     private function roleCount(MipsCriterion $criterion, MipsRole $role): int
     {
         $count = 0;
         foreach ($this->patients as $patient) {
-            if ($patient->inDenominator && ($patient->statuses[$criterion->key] ?? null)?->role === $role) {
-                $count++;
+            if (!$patient->inDenominator) {
+                continue;
+            }
+            foreach ($this->cases($patient, $criterion) as $status) {
+                if ($status->role === $role) {
+                    $count++;
+                }
             }
         }
         return $count;

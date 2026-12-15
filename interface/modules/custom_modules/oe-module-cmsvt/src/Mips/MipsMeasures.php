@@ -19,6 +19,7 @@ use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure176;
 use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure178;
 use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure180;
 use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure410;
+use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure485;
 use Cmsvt\OpenEMR\Modules\Customizations\Mips\Measures\Measure509;
 
 final readonly class MipsMeasures
@@ -28,7 +29,7 @@ final readonly class MipsMeasures
      */
     public static function all(): array
     {
-        return [new Measure039(), new Measure176(), new Measure178(), new Measure180(), new Measure410(), new Measure509()];
+        return [new Measure039(), new Measure176(), new Measure178(), new Measure180(), new Measure410(), new Measure485(), new Measure509()];
     }
 
     /**

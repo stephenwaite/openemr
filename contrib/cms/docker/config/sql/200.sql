@@ -12,5 +12,5 @@ REPLACE INTO globals (gl_name, gl_index, gl_value) VALUES ('cmsvt_billing_manage
 -- Replaces the 509-only switch that the 2026-10-15 hot-patch used. Site 200 shows its
 -- dermatology measures; 4800's rheumatology measures are left out.
 REPLACE INTO globals (gl_name, gl_index, gl_value) VALUES ('cmsvt_mips_reports', 0, '1');
-REPLACE INTO globals (gl_name, gl_index, gl_value) VALUES ('cmsvt_mips_measures', 0, '176,410,509');
+REPLACE INTO globals (gl_name, gl_index, gl_value) VALUES ('cmsvt_mips_measures', 0, '176,410,485,509');
 DELETE FROM globals WHERE gl_name = 'cmsvt_mips_509_report';
