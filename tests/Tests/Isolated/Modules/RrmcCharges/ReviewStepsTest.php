@@ -191,6 +191,7 @@ final class ReviewStepsTest extends TestCase
     {
         $this->account('00111111', 'DOE;JANE');
         $this->account('00222222', 'ROE;JOHN');
+        $this->account('00444444', 'POE;ANN');
         $ordfile = new StoredOrdfile(1, '/x/ordfile-1', [
             11 => self::line('00111111', '001', '7000', '2026-10-20'),
             12 => self::line('00111111', '002', '7001', '2026-10-20', '-'),
@@ -200,19 +201,24 @@ final class ReviewStepsTest extends TestCase
             24 => self::line('00222222', '004', '7002', '2026-10-20'),
             25 => self::line('00222222', '005', '7002', '2026-10-19', '-'),
             31 => self::line('00333333', '001', '7000', '2026-10-18', '-'),
+            41 => self::line('00444444', '001', '7000', '2026-10-19'),
+            42 => self::line('00444444', '002', '7000', '2026-10-20', '-'),
         ]);
 
         $result = (new DanglingCredits($this->accountFile()))->check($ordfile);
 
-        // 22 cancels 21 the same day; 23 finds 21 taken; 25 is dated before 24.
+        // 22 cancels 21 the same day; 23 finds 21 taken; 25 is dated before 24;
+        // 42 is a date change (old date 10/20, new charge 41 on 10/19): a dangling
+        // credit for the charge billed before, and 41 is billed.
         $this->assertSame([
             '00111111000 0001 7001- 20261020 DOE;JANE                 *** DANGLING CREDIT *** ',
             '00222222001 0001 7000  20261019 ROE;JOHN                                         ',
             '00222222002 0001 7000- 20261019 ROE;JOHN                                         ',
             '00222222000 0001 7000- 20261020 ROE;JOHN                 *** DANGLING CREDIT *** ',
             '00222222000 0001 7002- 20261019 ROE;JOHN                 *** DANGLING CREDIT *** ',
+            '00444444000 0001 7000- 20261020 POE;ANN                  *** DANGLING CREDIT *** ',
         ], $result->file222);
-        $this->assertSame([11, 12, 23, 24, 25, 31], array_keys($result->remaining), 'the pair is left out of the other checks');
+        $this->assertSame([11, 12, 23, 24, 25, 31, 41, 42], array_keys($result->remaining), 'the pair is left out of the other checks');
         $this->assertSame(['00333333 NOT ON FILE???'], $result->warnings);
     }
 

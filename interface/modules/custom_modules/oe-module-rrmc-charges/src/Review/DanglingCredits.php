@@ -2,8 +2,8 @@
 
 /**
  * Step 4's dangling credits (COBOL rri222 and rri221): for each cancel ('-') in
- * the ordfile, the charge it cancels in the same account (same CDM, dated the
- * same day as the cancel or earlier), listed together and left out of the
+ * the ordfile, the charge it cancels in the same account (same CDM, same date
+ * of service as the cancel), listed together and left out of the
  * other checks and of billing; a cancel without one is a dangling credit, a
  * cancel of something billed before.
  *
@@ -11,8 +11,13 @@
  * first account and then checked every later line on its own, under the first
  * account's name), and a charge is a line with a blank indicator (7.0.2 compared
  * it with ' ', which the database gives back as '', so no pair ever matched).
- * The date test is the COBOL's (credit date NOT < charge date), so RRMC's
- * same-day cancels pair; 7.0.2 had it the other way round. A charge pairs with
+ * The cancel and its charge have the same date of service, as in rri222 since
+ * cms #409 (before it, any charge dated on or before the cancel, and 7.0.2 had
+ * that the other way round). RRMC changes a date of service with a cancel on
+ * the old date and a new charge in the same file; with a new date before the
+ * old one the cancel paired with the new charge, so both were dropped and the
+ * charge billed earlier on the old date was never reversed. Now the cancel is
+ * a dangling credit for it and the new charge is billed. A charge pairs with
  * one cancel only.
  *
  * @package   OpenEMR
@@ -55,7 +60,7 @@ final readonly class DanglingCredits
                 }
                 $chargeId = null;
                 foreach ($lines as $id => $line) {
-                    if ($line->proc === $cancel->proc && $line->ind === ' ' && $cancel->dateT >= $line->dateT && !isset($paired[$id])) {
+                    if ($line->proc === $cancel->proc && $line->ind === ' ' && $cancel->dateT->format('Ymd') === $line->dateT->format('Ymd') && !isset($paired[$id])) {
                         $chargeId = $id;
                     }
                 }
