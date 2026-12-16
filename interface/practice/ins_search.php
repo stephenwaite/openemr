@@ -27,11 +27,21 @@
 
 require_once(__DIR__ . "/../globals.php");
 
+use OpenEMR\Common\Acl\AccessDeniedHelper;
+use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Common\Csrf\CsrfUtils;
+use OpenEMR\Common\Http\CurrentRequest;
 use OpenEMR\Common\Session\SessionWrapperFactory;
 use OpenEMR\Core\Header;
 use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Services\{AddressService, InsuranceCompanyService, PhoneNumberService};
+
+// Searching and adding companies is part of entering a patient's insurance;
+// changing an existing company is practice administration.
+$canEditCompanies = AclMain::aclCheckCore('admin', 'practice', '', 'write');
+if (!$canEditCompanies && !AclMain::aclCheckCore('patients', 'demo', '', ['write', 'addonly'])) {
+    AccessDeniedHelper::denyWithTemplate("ACL check failed for patients/demo or admin/practice: Insurance Company Search/Add", xl("Insurance Company Search/Add"));
+}
 
 // Putting a message here will cause a popup window to display it.
 $info_msg = "";
@@ -41,6 +51,17 @@ $insuranceCompany = new InsuranceCompanyService();
 $phoneNumber = new PhoneNumberService();
 $ins_type_code_array = $insuranceCompany->getInsuranceTypes();
 $session = SessionWrapperFactory::getInstance()->getActiveSession();
+
+$request = CurrentRequest::get();
+$saving = $request->request->getString('form_save') !== '' || $request->request->getString('form_update') !== '';
+if (
+    $saving && !$canEditCompanies && $insuranceCompany->formUpdatesExisting([
+        'form_save' => $request->request->getString('form_save'),
+        'form_id' => $request->request->getString('form_id'),
+    ])
+) {
+    AccessDeniedHelper::denyWithTemplate("ACL check failed for admin/practice: Insurance Company Update", xl("Insurance Company Search/Add"));
+}
 ?>
 <html>
 <head>
@@ -395,7 +416,9 @@ $session = SessionWrapperFactory::getInstance()->getActiveSession();
 
                 <input type='button' value='<?php echo xla('Search'); ?>' class='btn btn-primary' onclick='dosearch()' />
                 <input type='submit' value='<?php echo xla('Save as New'); ?>' class='btn btn-primary' name='form_save' onmousedown='save_clicked=true' />
+                <?php if ($canEditCompanies) { ?>
                 <input type='submit' value='<?php echo xla('Update'); ?>' class='btn btn-primary' name='form_update' onmousedown='update_clicked=true' />
+                <?php } ?>
                 <input type='button' value='<?php echo xla('Clear'); ?>' class='btn btn-primary' onclick='clearForm()' />
                 <input type='button' value='<?php echo xla('Cancel'); ?>' class='btn btn-primary' onclick='window.close();' />
 
