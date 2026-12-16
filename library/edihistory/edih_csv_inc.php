@@ -66,6 +66,7 @@
  * TO_DO functions to zip old files, put them aside, and remove them from csv tables
  */
 
+use OpenEMR\Billing\EdiHistory\EdiPath;
 use OpenEMR\Core\OEGlobalsBag;
 
 /**
@@ -321,9 +322,9 @@ function csv_notes_file($content = '', $open = true): string
 /**
  * generates path to edi history files
  *
- * @return string|bool   directory path
+ * @return string|false   directory path
  */
-function csv_edih_basedir()
+function csv_edih_basedir(): string|false
 {
     // should be something like /var/www/htdocs/openemr/sites/default
     if (OEGlobalsBag::getInstance()->has('OE_SITE_DIR')) {
@@ -600,7 +601,8 @@ function csv_check_x12_obj($filepath, $type = ''): edih_x12_file|false
 }
 
 /**
- * Check that the file path we are working with is a readable file.
+ * Check that the file path we are working with is a readable file
+ * in the edi history directory.
  *
  * If it is a file we have uploaded and we have only the file name
  * this function will type the file and find it in the uploaded files directories
@@ -611,16 +613,17 @@ function csv_check_x12_obj($filepath, $type = ''): edih_x12_file|false
  * @param string $type        optional; one of our file types
  * @return string             either an empty string or a readable filepath
  */
-function csv_check_filepath($filename, $type = 'ALL')
+function csv_check_filepath($filename, $type = 'ALL'): string
 {
+    $basedir = csv_edih_basedir() ?: '';
     //
-    // if file is readable, just return it
-    if (is_file($filename) && is_readable($filename)) {
-        return $filename;
+    // a full path is accepted when it is a readable file in the edi history directory
+    $inBase = EdiPath::fileInDirectory($filename, $basedir);
+    if ($inBase !== null) {
+        return $inBase;
     }
 
     //
-    $goodpath = '';
     $fp = '';
     $fn = basename($filename);
     //
@@ -641,12 +644,8 @@ function csv_check_filepath($filename, $type = 'ALL')
         }
     }
 
-    if (is_file($fp) && is_readable($fp)) {
-        $goodpath = realpath($fp);
-    }
-
-    //
-    return $goodpath;
+    // otherwise look for the file name in the directory for its type
+    return EdiPath::fileInDirectory($fp, $basedir) ?? '';
 }
 
 /**

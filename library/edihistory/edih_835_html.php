@@ -12,6 +12,7 @@
  * @license   https://github.com/openemr/openemr/blob/master/LICENSE GNU General Public License 3
  */
 
+use OpenEMR\Billing\EdiHistory\EdiFormat;
 
 // lookup codes
 //require_once("$srcdir/edihistory/codes/edih_835_code_class.php");
@@ -1298,7 +1299,7 @@ function edih_835_payment_html(array $segments, edih_271_codes $codes27x, edih_8
 
                 //
                 // create the html page
-                $str_html .= "<table id=" . attr($tblid) . " class='h835' columns=4><caption>" . text($capstr) . "</caption>" . PHP_EOL;
+                $str_html .= "<table id='" . attr(EdiFormat::htmlId($tblid)) . "' class='h835' columns=4><caption>" . text($capstr) . "</caption>" . PHP_EOL;
                 $str_html .= $hdr_html;
                 $str_html .= $pmt_html;
                 $pmt_html = "";
