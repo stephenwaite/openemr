@@ -304,25 +304,47 @@ function common_diagnoses($limit = 10)
  */
 function fee_sheet_items($pid, $encounter, &$diagnoses, &$procedures): void
 {
-    $param = [$encounter];
+    // Procedures are priced at today's fee for the patient's price level (times units),
+    // falling back to the fee stored when billed. The code is matched on its first
+    // modifier and picked like FeeSheet does (active first, then lowest id), so a code
+    // with several codes/prices rows never repeats a billing line.
+    // These billing columns allow NULL, and lines written outside the fee
+    // sheet (imports, modules) can leave them NULL. CodeInfo and Procedure
+    // take strings, so read a blank as '' and an empty units as 1, as the
+    // fee sheet itself does. Fee and units stay numbers because the review
+    // writes a copied line back into those columns.
+    $param = [$pid, $encounter];
     $sql = <<<'SQL'
-        SELECT code,
-               code_type,
-               code_text,
-               fee,
-               modifier,
-               justify,
-               units,
-               ndc_info, -- added by google-labs-jules
-               ct_diag,
-               ct_fee,
-               ct_mod
-          FROM billing,
-               code_types as ct
-         WHERE encounter = ?
+        SELECT billing.code,
+               billing.code_type,
+               COALESCE(billing.code_text, '') AS code_text,
+               COALESCE(
+                   (SELECT prices.pr_price
+                      FROM codes
+                      JOIN prices ON prices.pr_id = codes.id
+                                 AND prices.pr_selector = ''
+                                 AND prices.pr_level = COALESCE(NULLIF(pd.pricelevel, ''), 'standard')
+                     WHERE codes.code = billing.code
+                       AND codes.code_type = ct.ct_id
+                       AND COALESCE(codes.modifier, '') = COALESCE(NULLIF(SUBSTRING_INDEX(billing.modifier, ':', 1), ''), '')
+                  ORDER BY codes.active DESC, codes.id
+                     LIMIT 1) * NULLIF(billing.units, 0),
+                   billing.fee,
+                   0
+               ) AS fee,
+               COALESCE(billing.modifier, '') AS modifier,
+               COALESCE(billing.justify, '') AS justify,
+               COALESCE(billing.units, 1) AS units,
+               COALESCE(billing.ndc_info, '') AS ndc_info, -- added by google-labs-jules
+               ct.ct_diag,
+               ct.ct_fee,
+               ct.ct_mod
+          FROM billing
+          JOIN code_types AS ct ON ct.ct_key = billing.code_type
+     LEFT JOIN patient_data AS pd ON pd.pid = ?
+         WHERE billing.encounter = ?
            AND billing.activity > 0
-           AND ct.ct_key = billing.code_type
-      ORDER BY id
+      ORDER BY billing.id
     SQL;
     $results = sqlStatement($sql, $param);
     while ($res = sqlFetchArray($results)) {
