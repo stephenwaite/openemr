@@ -27,7 +27,9 @@ use OpenEMR\Billing\EraReversalOutcome;
 use OpenEMR\Billing\InvoiceSummary;
 use OpenEMR\Billing\SLEOB;
 use OpenEMR\Common\Database\QueryUtils;
+use OpenEMR\Events\Billing\EraAdjustmentPolicyEvent;
 use OpenEMR\PaymentProcessing\Recorder;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final class ClaimPosting
 {
@@ -51,6 +53,8 @@ final class ClaimPosting
      * @param string          $payDate           yyyy-mm-dd to post with instead of the ERA's dates, or ''
      * @param bool            $addUnmatchedCodes add a code the invoice doesn't have instead of refusing it
      *                                           (global add_unmatched_code_from_ins_co_era_to_billing)
+     * @param ?EventDispatcherInterface $eventDispatcher gets an EraAdjustmentPolicyEvent per adjustment;
+     *                                           with none, the stock posting rules apply
      */
     public function __construct(
         private readonly EraCheckPosting $checkPosting,
@@ -61,6 +65,7 @@ final class ClaimPosting
         private readonly bool $withoutUpdate,
         private readonly string $payDate,
         private readonly bool $addUnmatchedCodes,
+        private readonly ?EventDispatcherInterface $eventDispatcher = null,
     ) {
     }
 
@@ -343,9 +348,18 @@ final class ClaimPosting
                     $this->message(ReportStyle::Info, "$description (pended by the payer; not posted)");
                     continue;
                 }
-                $isContractualWriteoff = $adj->groupCode === 'CO'
-                    && in_array($adj->reasonCode, ['45', '59'], true);
-                if ($adj->groupCode === 'PR' || !$primary) {
+                // Payer-specific rules may change how this adjustment posts; with no
+                // listener the policy is the stock one.
+                $adjustmentPolicy = new EraAdjustmentPolicyEvent(
+                    payerId: $claim->payerIdentifier,
+                    primary: $primary,
+                    groupCode: $adj->groupCode,
+                    reasonCode: $adj->reasonCode,
+                    procedureCode: $svc->code,
+                );
+                $this->eventDispatcher?->dispatch($adjustmentPolicy, EraAdjustmentPolicyEvent::EVENT_NAME);
+                $isContractualWriteoff = $adjustmentPolicy->isContractual();
+                if ($adj->groupCode === 'PR' || (!$primary && !$adjustmentPolicy->isSecondaryWriteOff())) {
                     // Group code PR is Patient Responsibility. Enter these as zero
                     // adjustments to retain the note without crediting the claim.
                     // Non-primary insurance adjustments are garbage, either repeating
@@ -371,7 +385,7 @@ final class ClaimPosting
                     $this->record($pid, $encounter, $sessionId, $codekey, $codetype, $payerType, [
                         'payAmount' => '0.0',
                         'adjustmentAmount' => $adj->amount,
-                        'memo' => "Adjust code " . $adj->reasonCode,
+                        'memo' => $adjustmentPolicy->getMemo(),
                         'payerClaimNumber' => $payerClaimNumber,
                     ]);
                     $this->addToBalance(-$adj->amount);

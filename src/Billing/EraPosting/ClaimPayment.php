@@ -43,6 +43,7 @@ final readonly class ClaimPayment
         public int $crossover,
         public array $serviceLines,
         public float $paymentAmount = 0.0,
+        public string $payerIdentifier = '',
     ) {
     }
 
@@ -100,6 +101,7 @@ final readonly class ClaimPayment
             crossover: is_int($crossover) ? $crossover : 0,
             serviceLines: $serviceLines,
             paymentAmount: self::float($out, 'amount_approved'),
+            payerIdentifier: self::string($out, 'payer_id'),
         );
     }
 

@@ -28,8 +28,10 @@ use OpenEMR\Billing\EraPosting\ServiceLine;
 use OpenEMR\Billing\EraReversal;
 use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\Common\Session\SessionWrapperFactory;
+use OpenEMR\Events\Billing\EraAdjustmentPolicyEvent;
 use OpenEMR\PaymentProcessing\Recorder;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 
 class ClaimPostingTest extends TestCase
 {
@@ -372,6 +374,54 @@ class ClaimPostingTest extends TestCase
         );
     }
 
+    public function testAListenerCanPostASecondarysAdjustmentAsAWriteOff(): void
+    {
+        $seen = [];
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(
+            EraAdjustmentPolicyEvent::EVENT_NAME,
+            static function (EraAdjustmentPolicyEvent $event) use (&$seen): void {
+                $seen[] = [$event->payerId, $event->primary, $event->groupCode, $event->reasonCode, $event->procedureCode];
+                $event->postSecondaryAsWriteOff();
+                $event->markContractual();
+                $event->setMemo('Medicaid w/o ' . $event->groupCode . '-' . $event->reasonCode);
+            }
+        );
+        $line = new ServiceLine('99213', '', 100.00, 0.0, null, null, [new Adjustment('CO', '45', 20.00)]);
+
+        $result = $this->post(
+            $this->claim([$line], status: '2', payerIdentifier: '96385'),
+            eventDispatcher: $dispatcher
+        );
+
+        $this->assertSame([['96385', false, 'CO', '45', '99213']], $seen);
+        $this->assertSame([], $result->issues);
+        $this->assertSame([['0.00', '20.00', '2', 'ICN1']], $this->activity());
+        $this->assertSame(
+            'Medicaid w/o CO-45',
+            QueryUtils::fetchSingleValue('SELECT memo FROM ar_activity WHERE pid = ? AND deleted IS NULL', 'memo', [self::PID])
+        );
+    }
+
+    public function testAListenerCanMakeAnUnpaidLinesAdjustmentContractual(): void
+    {
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(
+            EraAdjustmentPolicyEvent::EVENT_NAME,
+            static function (EraAdjustmentPolicyEvent $event): void {
+                if ($event->groupCode === 'CO' && $event->reasonCode === '97') {
+                    $event->markContractual();
+                }
+            }
+        );
+        $line = new ServiceLine('99213', '', 100.00, 0.0, null, null, [new Adjustment('CO', '97', 100.00)]);
+
+        $result = $this->post($this->claim([$line]), eventDispatcher: $dispatcher);
+
+        $this->assertSame([], $result->issues, 'the same line without the listener is an UnpaidAdjustment');
+        $this->assertSame([['0.00', '100.00', '1', 'ICN1']], $this->activity());
+    }
+
     public function testALineAnsweredLaterInTheSameRunClosesTheLevel(): void
     {
         // One ERA: the first claim payment pends the line, a later one on the same check answers it.
@@ -427,6 +477,7 @@ class ClaimPostingTest extends TestCase
         bool $withoutUpdate = false,
         bool $addUnmatchedCodes = false,
         ?EraCheckPosting $run = null,
+        ?EventDispatcher $eventDispatcher = null,
     ): ClaimPostingResult {
         $posting = new ClaimPosting(
             $run ?? new EraCheckPosting(self::PRIMARY),
@@ -437,6 +488,7 @@ class ClaimPostingTest extends TestCase
             $withoutUpdate,
             '',
             $addUnmatchedCodes,
+            $eventDispatcher,
         );
         return $posting->post($claim, $this->sessionId);
     }
@@ -451,6 +503,7 @@ class ClaimPostingTest extends TestCase
         int $crossover = 0,
         string $warnings = '',
         string $serviceDate = '20260915',
+        string $payerIdentifier = '',
     ): ClaimPayment {
         return new ClaimPayment(
             checkNumber: self::CHECK,
@@ -465,6 +518,7 @@ class ClaimPostingTest extends TestCase
             warnings: $warnings,
             crossover: $crossover,
             serviceLines: $lines,
+            payerIdentifier: $payerIdentifier,
         );
     }
 

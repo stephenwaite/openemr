@@ -52,7 +52,10 @@ final class X12ReceiveService
         $posted = (new EraAutoPoster(
             log: new AutoPostRepository(),
             reader: new RemittanceReader(),
-            poster: new EngineCheckPoster($globals->getBoolean('add_unmatched_code_from_ins_co_era_to_billing')),
+            poster: new EngineCheckPoster(
+                $globals->getBoolean('add_unmatched_code_from_ins_co_era_to_billing'),
+                eventDispatcher: $globals->getKernel()->getEventDispatcher(),
+            ),
             clock: $clock,
             logger: $logger,
             eraDirectory: $globals->getString('OE_SITE_DIR') . '/documents/era',

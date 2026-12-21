@@ -358,6 +358,7 @@ function eob_process_era_callback(array &$out): void
             withoutUpdate: $debug === 1,
             payDate: ClaimPosting::parseDate($query->getString('paydate')),
             addUnmatchedCodes: OEGlobalsBag::getInstance()->getBoolean('add_unmatched_code_from_ins_co_era_to_billing'),
+            eventDispatcher: OEGlobalsBag::getInstance()->getKernel()->getEventDispatcher(),
         );
         $claim = ClaimPayment::fromParsedEra($out);
         $result = $claimPosting->post($claim, $eraRun->sessionFor($checkNumber, $checkDate));

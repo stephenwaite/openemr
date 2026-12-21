@@ -20,6 +20,7 @@ use OpenEMR\Billing\EraPosting\PostingLock;
 use OpenEMR\Billing\EraReversal;
 use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\PaymentProcessing\Recorder;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final readonly class EngineCheckPoster implements CheckPoster
 {
@@ -27,8 +28,13 @@ final readonly class EngineCheckPoster implements CheckPoster
      * @param bool $addUnmatchedCodes the global add_unmatched_code_from_ins_co_era_to_billing
      * @param int  $lockWaitSeconds   how long a run waits for another posting of the same check to
      *                                finish before it holds the check
+     * @param ?EventDispatcherInterface $eventDispatcher passed to ClaimPosting for its adjustment policy event
      */
-    public function __construct(private bool $addUnmatchedCodes, private int $lockWaitSeconds = 10)
+    public function __construct(
+        private bool $addUnmatchedCodes,
+        private int $lockWaitSeconds = 10,
+        private ?EventDispatcherInterface $eventDispatcher = null,
+    )
     {
     }
 
@@ -68,6 +74,7 @@ final readonly class EngineCheckPoster implements CheckPoster
                 withoutUpdate: false,
                 payDate: '',
                 addUnmatchedCodes: $this->addUnmatchedCodes,
+                eventDispatcher: $this->eventDispatcher,
             );
             $claims = [];
             foreach ($check->claims as $claim) {
