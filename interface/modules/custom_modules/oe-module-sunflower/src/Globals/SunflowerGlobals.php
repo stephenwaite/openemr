@@ -23,6 +23,8 @@ final class SunflowerGlobals
 
     public const ELIG_PROVIDER_ID = 'sunflower_elig_provider_id';
     public const ELIG_RECEIVER_NAME = 'sunflower_elig_receiver_name';
+    public const ERA_SECONDARY_WRITEOFF_PAYER_IDS = 'sunflower_era_secondary_writeoff_payer_ids';
+    public const ERA_CONTRACTUAL_CO_BY_PROCEDURE = 'sunflower_era_contractual_co_by_procedure';
 
     public function register(GlobalsInitializedEvent $event): void
     {
@@ -41,6 +43,18 @@ final class SunflowerGlobals
             GlobalSetting::DATA_TYPE_TEXT,
             '',
             xl('Organization name sent in the eligibility request instead of the facility name. Blank keeps the facility name.')
+        ));
+        $service->appendToSection($section, self::ERA_SECONDARY_WRITEOFF_PAYER_IDS, new GlobalSetting(
+            xl('ERA: Secondary Payers Posted as Write-offs'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('Payer IDs (comma separated) of Medicaid payers of last resort. When one of them pays as a secondary, its CO and PI adjustments are posted as write-offs instead of notes. OA and patient responsibility stay notes.')
+        ));
+        $service->appendToSection($section, self::ERA_CONTRACTUAL_CO_BY_PROCEDURE, new GlobalSetting(
+            xl('ERA: Contractual CO Reasons by Procedure'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('reason:procedure pairs (comma separated), e.g. 97:92015. A CO adjustment with that reason on that procedure is a contractual write-off, so a zero-paid line posts instead of being flagged.')
         ));
     }
 }
