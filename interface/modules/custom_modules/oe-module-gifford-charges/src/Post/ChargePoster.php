@@ -18,6 +18,7 @@ namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Post;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Cci\CciEdits;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Cci\CciIndicator;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRepository;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRule;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\ExamLists;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\Measure;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\MeasureAnswers;
@@ -487,6 +488,10 @@ final readonly class ChargePoster
                     $problems[] = DxRepository::PROBLEM;
                     $result->diagnoses++;
                 }
+            }
+            // A lung screening CT carries the smoking status Medicare looks for.
+            if ($diagnoses !== null) {
+                $diagnoses = DxRule::withSmokingStatus($charge->code, $diagnoses, $visit->diagnoses);
             }
             if ($problems !== [] || $priced === null || $providerId === null || $diagnoses === null) {
                 $this->lines->hold($line->id, $problems, $now);

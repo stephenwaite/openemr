@@ -64,6 +64,12 @@ final class DxRule
     /** How long after the screening its additional imaging still counts as the call back. */
     public const CALL_BACK_DAYS = 90;
 
+    /** Low-dose CT lung cancer screening. */
+    public const LUNG_SCREENING_CPT = '71271';
+
+    /** Personal history of nicotine dependence: the smoking status taken when Gifford sends none. */
+    public const FORMER_SMOKER = 'Z87.891';
+
     public const MEDICAID = 'medicaid';
     public const MEDICARE = 'medicare';
     public const MEDICARE_ADVANTAGE = 'medicare advantage';
@@ -154,6 +160,43 @@ final class DxRule
         }
 
         return null;
+    }
+
+    /**
+     * The diagnoses a charge posts with, with the patient's smoking status on a low-dose CT
+     * lung cancer screening. Medicare pays one only with a current cigarette smoker (F17.21-)
+     * or former smoker (Z87.891) code on the line (NCD 210.14), which the report itself does
+     * not state. The codes stand when they already carry one. Otherwise the first such code
+     * Gifford sent for the visit is taken, wherever it sits in their list, else Z87.891, the
+     * coders' code for the exam (Stephen Waite, 2026-12-21). It goes second, after the first
+     * code, in place of a second one: a charge takes DxRepository::MAX_CODES.
+     *
+     * @param list<string> $codes the codes the charge would post with, in claim order
+     * @param list<string> $gifford the codes Gifford sent for the visit, in file order
+     * @return list<string>
+     */
+    public static function withSmokingStatus(string $cpt, array $codes, array $gifford): array
+    {
+        if (strtoupper(trim($cpt)) !== self::LUNG_SCREENING_CPT || array_filter($codes, self::isSmokingStatus(...)) !== []) {
+            return $codes;
+        }
+        $status = array_values(array_filter($gifford, self::isSmokingStatus(...)))[0] ?? self::FORMER_SMOKER;
+        if ($codes === []) {
+            return [$status];
+        }
+
+        return array_slice([$codes[0], $status, ...array_slice($codes, 1)], 0, DxRepository::MAX_CODES);
+    }
+
+    /**
+     * Whether the code is one NCD 210.14 takes as the smoking status: Z87.891 or a billable
+     * F17.21- (cigarettes).
+     */
+    private static function isSmokingStatus(string $code): bool
+    {
+        $c = strtoupper(trim($code));
+
+        return $c === self::FORMER_SMOKER || preg_match('/^F17\.21[0-9]$/', $c) === 1;
     }
 
     /**

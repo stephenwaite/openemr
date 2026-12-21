@@ -1493,6 +1493,30 @@ class ChargePosterTest extends TestCase
         );
     }
 
+    public function testALungScreeningCtTakesTheSmokingStatusGiffordSentOrZ87891(): void
+    {
+        $this->price('71271', '26', '40.00');
+        [$first, $second] = $this->diagnosisCodes(2);
+        [$sent, $none] = $this->stage([
+            // F17.210 past the two a charge takes: it replaces the second.
+            $this->row(['chg_cpt' => '71271', 'chg_accession' => 'L' . $this->token, 'enc_dx_codes' => "$first,$second,F17.210"]),
+            $this->row([
+                'chg_cpt' => '71271', 'chg_accession' => 'M' . $this->token, 'enc_dx_codes' => "$first,$second",
+                'pat_mrn' => $this->mrn . 'S', 'encounter_num' => 'GLS-' . $this->token,
+            ]),
+        ]);
+
+        $this->assertSame(2, $this->post()->posted, implode('; ', [...$this->problems($sent), ...$this->problems($none)]));
+        $this->assertSame(
+            [['ICD10', $first, ''], ['ICD10', 'F17.210', ''], ['CPT4', '71271', "ICD10|$first:ICD10|F17.210:"]],
+            $this->billed($sent)
+        );
+        $this->assertSame(
+            [['ICD10', $first, ''], ['ICD10', 'Z87.891', ''], ['CPT4', '71271', "ICD10|$first:ICD10|Z87.891:"]],
+            $this->billed($none)
+        );
+    }
+
     public function testAnUnmappedPayerHoldsTheLineUntilItIsMapped(): void
     {
         [$lineId] = $this->stage([$this->row(['ins1_mnemonic' => 'NEW' . $this->token, 'ins1_payer_name' => 'NEW PLAN'])]);

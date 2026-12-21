@@ -165,6 +165,37 @@ final class DxRuleTest extends TestCase
         $this->assertSame([DxSource::Suggestion, ['R92.1'], ''], [$diagnostic->source, $diagnostic->codes, $diagnostic->exam]);
     }
 
+    /**
+     * @return array<string, array{string, list<string>, list<string>, list<string>}>
+     *
+     * @codeCoverageIgnore Data providers run before coverage instrumentation starts.
+     */
+    public static function smokingStatusProvider(): array
+    {
+        return [
+            'screening code alone takes Z87.891' => ['71271', ['Z12.2'], ['Z12.2'], ['Z12.2', 'Z87.891']],
+            'a second code gives way to it' => ['71271', ['Z12.2', 'I25.10'], ['Z12.2', 'I25.10'], ['Z12.2', 'Z87.891']],
+            'Gifford\'s current smoker code past the first two' => ['71271', ['Z12.2', 'I25.10'], ['Z12.2', 'I25.10', 'K76.0', 'F17.210'], ['Z12.2', 'F17.210']],
+            'Gifford\'s Z87.891 past the first two' => ['71271', ['R91.1', 'Z12.2'], ['R91.1', 'Z12.2', 'Z87.891'], ['R91.1', 'Z87.891']],
+            'already carries F17.211' => ['71271', ['F17.211', 'Z12.2'], ['F17.211', 'Z12.2'], ['F17.211', 'Z12.2']],
+            'already carries Z87.891 second' => ['71271', ['Z12.2', 'Z87.891'], [], ['Z12.2', 'Z87.891']],
+            'F17.21 is not billable, F17.290 is not cigarettes' => ['71271', ['Z12.2'], ['F17.21', 'F17.290'], ['Z12.2', 'Z87.891']],
+            'no codes at all' => ['71271', [], [], ['Z87.891']],
+            'another exam is left alone' => ['71250', ['R91.1'], ['R91.1'], ['R91.1']],
+        ];
+    }
+
+    /**
+     * @param list<string> $codes
+     * @param list<string> $gifford
+     * @param list<string> $expected
+     */
+    #[DataProvider('smokingStatusProvider')]
+    public function testALungScreeningCarriesTheSmokingStatus(string $cpt, array $codes, array $gifford, array $expected): void
+    {
+        $this->assertSame($expected, DxRule::withSmokingStatus($cpt, $codes, $gifford));
+    }
+
     public function testPayerClass(): void
     {
         $this->assertSame(
