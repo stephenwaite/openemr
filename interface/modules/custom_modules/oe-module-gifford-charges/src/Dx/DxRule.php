@@ -168,7 +168,8 @@ final class DxRule
      * or former smoker (Z87.891) code on the line (NCD 210.14), which the report itself does
      * not state. The codes stand when they already carry one. Otherwise the first such code
      * Gifford sent for the visit is taken, wherever it sits in their list, else Z87.891, the
-     * coders' code for the exam (Stephen Waite, 2026-12-21). It goes second, after the first
+     * coders' code for the exam (Stephen Waite, 2026-12-21), unless another nicotine code
+     * (F17.200, say) says the patient smokes now: then the codes stand. It goes second, after the first
      * code, in place of a second one: a charge takes DxRepository::MAX_CODES.
      *
      * @param list<string> $codes the codes the charge would post with, in claim order
@@ -180,12 +181,29 @@ final class DxRule
         if (strtoupper(trim($cpt)) !== self::LUNG_SCREENING_CPT || array_filter($codes, self::isSmokingStatus(...)) !== []) {
             return $codes;
         }
-        $status = array_values(array_filter($gifford, self::isSmokingStatus(...)))[0] ?? self::FORMER_SMOKER;
+        $status = array_values(array_filter($gifford, self::isSmokingStatus(...)))[0] ?? null;
+        // Another current nicotine code (F17.200, F17.290, ...) says the patient smokes now:
+        // Z87.891, former smoker, would contradict it, so the codes stand for a coder to see.
+        if ($status === null && array_filter([...$codes, ...$gifford], self::isOtherNicotine(...)) !== []) {
+            return $codes;
+        }
+        $status ??= self::FORMER_SMOKER;
         if ($codes === []) {
             return [$status];
         }
 
         return array_slice([$codes[0], $status, ...array_slice($codes, 1)], 0, DxRepository::MAX_CODES);
+    }
+
+    /**
+     * Whether the code is a nicotine dependence code other than the cigarette ones (F17.20-,
+     * F17.22-, F17.29-).
+     */
+    private static function isOtherNicotine(string $code): bool
+    {
+        $c = strtoupper(trim($code));
+
+        return str_starts_with($c, 'F17.') && !self::isSmokingStatus($c);
     }
 
     /**

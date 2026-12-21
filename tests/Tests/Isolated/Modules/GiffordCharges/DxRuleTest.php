@@ -179,8 +179,11 @@ final class DxRuleTest extends TestCase
             'Gifford\'s Z87.891 past the first two' => ['71271', ['R91.1', 'Z12.2'], ['R91.1', 'Z12.2', 'Z87.891'], ['R91.1', 'Z87.891']],
             'already carries F17.211' => ['71271', ['F17.211', 'Z12.2'], ['F17.211', 'Z12.2'], ['F17.211', 'Z12.2']],
             'already carries Z87.891 second' => ['71271', ['Z12.2', 'Z87.891'], [], ['Z12.2', 'Z87.891']],
-            'F17.21 is not billable, F17.290 is not cigarettes' => ['71271', ['Z12.2'], ['F17.21', 'F17.290'], ['Z12.2', 'Z87.891']],
+            'F17.21 is not billable' => ['71271', ['Z12.2'], ['F17.21'], ['Z12.2']],
             'no codes at all' => ['71271', [], [], ['Z87.891']],
+            'a current nicotine code that is not cigarettes stands' => ['71271', ['F17.200', 'Z12.2'], ['F17.200', 'Z12.2'], ['F17.200', 'Z12.2']],
+            'Gifford sent F17.290 past the first two: no Z87.891' => ['71271', ['Z12.2', 'R91.1'], ['Z12.2', 'R91.1', 'F17.290'], ['Z12.2', 'R91.1']],
+            'a cigarette code wins over another nicotine code' => ['71271', ['Z12.2'], ['F17.200', 'F17.210'], ['Z12.2', 'F17.210']],
             'another exam is left alone' => ['71250', ['R91.1'], ['R91.1'], ['R91.1']],
         ];
     }
