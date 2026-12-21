@@ -87,7 +87,14 @@ use Psr\Clock\ClockInterface;
  *
  * A charge that needs quality measure answers (MeasureRules) is held until the coder
  * answers, or releases it, on Fees > Quality Measures; it then posts with the claims
- * measures' G-codes beside it. The visit's other lines post meanwhile.
+ * measures' G-codes beside it.
+ *
+ * A visit posts whole: while any of its lines is held, its other lines wait with a
+ * "visit held:" problem, so the claim never goes out without part of the visit (Stephen
+ * Waite, 2026-12-21: Medicare doesn't count a quality code sent after its procedure).
+ * A skipped line no longer holds the visit, and a waiting line a person releases posts
+ * anyway. A row held before it is read (a reversal or addendum, a row that doesn't
+ * parse) doesn't hold its visit.
  *
  * With a DxRepository (the Code Diagnoses From the Report setting), a charge posts with its
  * accession's diagnoses, read from the report and agreed or confirmed (DxRule), not with
@@ -131,6 +138,9 @@ final readonly class ChargePoster
 
     /** The start of the problem an accident claim missing its date or state holds a line with. */
     public const ACCIDENT_PREFIX = 'accident claim:';
+
+    /** The start of the problem a line waits with while another line of its visit is held. */
+    public const VISIT_PREFIX = 'visit held:';
 
     /** The modifier added to the column 2 code of an NCCI pair that allows one. */
     private const DISTINCT_SERVICE = '59';
@@ -234,6 +244,8 @@ final readonly class ChargePoster
             return;
         }
         $first = $group[0]['parsed'];
+        // Lines of this visit held in this run: the rest wait with them.
+        $heldHere = 0;
         $patient = self::patientOf($first);
         $visit = self::encounterOf($first);
         $dateOfService = self::chargeOf($first)->dateOfService;
@@ -496,6 +508,7 @@ final readonly class ChargePoster
             if ($problems !== [] || $priced === null || $providerId === null || $diagnoses === null) {
                 $this->lines->hold($line->id, $problems, $now);
                 $result->held++;
+                $heldHere++;
                 continue;
             }
             $ready[] = ['line' => $line, 'charge' => $charge, 'priced' => $priced, 'providerId' => $providerId, 'measures' => $needed, 'answers' => $answers, 'diagnoses' => $diagnoses];
@@ -516,6 +529,7 @@ final readonly class ChargePoster
                 $dateOfService->format('Y-m-d')
             )], $now);
             $result->held++;
+            $heldHere++;
             unset($ready[$i]);
         }
         $ready = array_values($ready);
@@ -535,6 +549,7 @@ final readonly class ChargePoster
             if ($cciProblems !== []) {
                 $this->lines->hold($r['line']->id, $cciProblems, $now);
                 $result->held++;
+                $heldHere++;
                 continue;
             }
             $checked[] = ['line' => $r['line'], 'charge' => $r['charge'], 'priced' => $priced, 'providerId' => $r['providerId'], 'measures' => $r['measures'], 'answers' => $r['answers'], 'diagnoses' => $r['diagnoses']];
@@ -542,6 +557,28 @@ final readonly class ChargePoster
         $ready = $checked;
         if ($ready === []) {
             return;
+        }
+        // A visit posts whole: a claim must carry all of it, the quality codes with their
+        // procedure above all (Medicare doesn't count one sent after the procedure). While a
+        // line is held, the visit's other lines wait; they post together once it clears or a
+        // person skips it.
+        if ($heldHere > 0) {
+            $waiting = array_values(array_filter($ready, static fn (array $r): bool => !$r['line']->released));
+            foreach ($waiting as $r) {
+                $this->lines->hold($r['line']->id, [sprintf(
+                    '%s %d other line%s of this visit %s held; this one posts with %s (release it to post it now)',
+                    self::VISIT_PREFIX,
+                    $heldHere,
+                    $heldHere === 1 ? '' : 's',
+                    $heldHere === 1 ? 'is' : 'are',
+                    $heldHere === 1 ? 'it' : 'them'
+                )], $now);
+                $result->held++;
+            }
+            $ready = array_values(array_filter($ready, static fn (array $r): bool => $r['line']->released));
+            if ($ready === []) {
+                return;
+            }
         }
         // Only the newest visit's file speaks for the patient's details; an older file
         // arriving late doesn't undo them.

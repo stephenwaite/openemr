@@ -489,18 +489,19 @@ class ChargePosterTest extends TestCase
         // Each on its own visit and day, so no line is taken for a repeat procedure.
         [$none, $other, $authorized, $stateEmployee, $emergency] = $this->stage([
             $this->bcbsvtRow($bcbsvt, 'N', '08/20/2026'),
-            // The same visit's code that is not on the list posts meanwhile.
+            // The same visit's code that is not on the list waits with it: the visit posts whole.
             $this->bcbsvtRow($bcbsvt, 'N', '08/20/2026', ['chg_cpt' => $this->code, 'chg_accession' => 'O' . $this->token]),
             $this->bcbsvtRow($bcbsvt, 'A', '08/21/2026', ['enc_auth_num' => '123456789']),
             $this->bcbsvtRow($bcbsvt, 'S', '08/22/2026', ['ins1_member_id' => 'FVT' . $this->token]),
             $this->bcbsvtRow($bcbsvt, 'E', '08/23/2026', ['chg_pos' => '23']),
         ]);
 
-        $this->assertSame(4, $this->post()->posted);
+        $this->assertSame(3, $this->post()->posted);
         $this->assertSame(
-            ['held', 'posted', 'posted', 'posted', 'posted'],
+            ['held', 'held', 'posted', 'posted', 'posted'],
             array_map(fn (int $id): string => self::text($this->line($id)['status']), [$none, $other, $authorized, $stateEmployee, $emergency])
         );
+        $this->assertWaitsForItsVisit($other, 1);
         $this->assertSame(
             ['prior approval: BCBSVT asks for prior approval of CPT4 70553 for an outpatient and the visit has no authorization number;'
                 . " when primary care ordered it Vermont's Act 111 asks for none: post it anyway and the claim names the ordering"
@@ -511,8 +512,8 @@ class ChargePosterTest extends TestCase
         // Without a number the claim names the ordering provider on its lines (Act 111),
         // whatever the member's plan or the place of service; with one it does not.
         $this->assertSame(
-            [false, false, true, true],
-            array_map($this->ordererIsReferrer(...), [$other, $authorized, $stateEmployee, $emergency])
+            [false, true, true],
+            array_map($this->ordererIsReferrer(...), [$authorized, $stateEmployee, $emergency])
         );
         $this->assertSame(0, $this->post()->posted, 'it stays held on the next run');
 
@@ -524,12 +525,13 @@ class ChargePosterTest extends TestCase
         $this->assertSame($this->line($authorized)['encounter'], $this->line($later)['encounter']);
         $this->assertFalse($this->ordererIsReferrer($later));
 
-        // A person posts the held one anyway, to put the number on the encounter.
+        // A person posts the held one anyway, to put the number on the encounter: the
+        // visit's other line posts with it, on one encounter.
         QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$none]);
-        $this->assertSame(1, $this->post()->posted);
-        $this->assertSame('posted', $this->line($none)['status']);
+        $this->assertSame(2, $this->post()->posted);
+        $this->assertSame(['posted', 'posted'], [$this->line($none)['status'], $this->line($other)['status']]);
         $this->assertSame($this->line($other)['encounter'], $this->line($none)['encounter']);
-        $this->assertTrue($this->ordererIsReferrer($none), 'the encounter posted earlier gets its ordering provider now');
+        $this->assertTrue($this->ordererIsReferrer($none), 'posted anyway, the claim names the ordering provider');
     }
 
     public function testASecondVisitThatDayGoesOnTheFirstVisitsEncounter(): void
@@ -1535,24 +1537,29 @@ class ChargePosterTest extends TestCase
         $this->price('73030', '26', '25.00');
         [$bare, $none, $tc, $gz] = $this->stage([
             $this->row(['chg_cpt' => $this->bareCode, 'chg_accession' => 'B' . $this->token]),
-            $this->row(['chg_cpt' => 'V' . substr($this->token, 0, 4), 'chg_accession' => 'C' . $this->token]),
+            // On a visit of its own, so its hold doesn't hold the others.
+            $this->row(['chg_cpt' => 'V' . substr($this->token, 0, 4), 'chg_accession' => 'C' . $this->token, 'encounter_num' => 'GH-N' . $this->token]),
             // Gifford's TC says its own claim is technical only: the read is billed with 26.
             $this->row(['chg_cpt' => '73030', 'chg_mod1' => 'tc', 'chg_mod2' => 'LT', 'chg_accession' => 'D' . $this->token]),
             $this->row(['chg_mod1' => 'RT', 'chg_mod2' => 'gz', 'chg_accession' => 'E' . $this->token]),
         ]);
 
-        $this->assertSame(2, $this->post()->posted);
-        $this->assertSame(['posted', 'held', 'posted', 'held'], [$this->line($bare)['status'], $this->line($none)['status'], $this->line($tc)['status'], $this->line($gz)['status']]);
+        // The GZ line holds its visit: the bare code and the TC line wait with it.
+        $this->assertSame(0, $this->post()->posted);
+        $this->assertSame(['held', 'held', 'held', 'held'], [$this->line($bare)['status'], $this->line($none)['status'], $this->line($tc)['status'], $this->line($gz)['status']]);
+        $this->assertWaitsForItsVisit($bare, 1);
+        $this->assertWaitsForItsVisit($tc, 1);
+        $this->assertSame(['modifier GZ: Gifford expects a denial as not medically necessary, with no ABN; post it with GZ, or skip it'], $this->problems($gz));
+
+        // A person releases the GZ line: it posts with the GZ kept, after the 26 and the side,
+        // and the visit's other lines with it.
+        QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$gz]);
+        $this->assertSame(3, $this->post()->posted);
+        $this->assertSame(['posted', 'posted', 'posted'], [$this->line($gz)['status'], $this->line($bare)['status'], $this->line($tc)['status']]);
         $this->assertSame(
             '26:LT',
             self::text(QueryUtils::fetchSingleValue('SELECT `modifier` FROM `billing` WHERE `id` = ?', 'modifier', [$this->line($tc)['billing_id']]))
         );
-        $this->assertSame(['modifier GZ: Gifford expects a denial as not medically necessary, with no ABN; post it with GZ, or skip it'], $this->problems($gz));
-
-        // A person releases the GZ line: it posts with the GZ kept, after the 26 and the side.
-        QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$gz]);
-        $this->assertSame(1, $this->post()->posted);
-        $this->assertSame('posted', $this->line($gz)['status']);
         $this->assertSame(
             '26:RT:GZ',
             self::text(QueryUtils::fetchSingleValue('SELECT `modifier` FROM `billing` WHERE `id` = ?', 'modifier', [$this->line($gz)['billing_id']]))
@@ -1619,20 +1626,22 @@ class ChargePosterTest extends TestCase
         ]);
         $result = $this->post();
 
-        $this->assertSame([1, 1, 0], [$result->posted, $result->duplicates, $result->encountersCreated]);
+        // The corrected re-send holds the visit: the new exam waits with it.
+        $this->assertSame([0, 1, 0], [$result->posted, $result->duplicates, $result->encountersCreated]);
         $this->assertSame('held', $this->line($changed)['status']);
+        $this->assertWaitsForItsVisit($another, 1);
         $this->assertSame('duplicate', $this->line($same)['status']);
         $this->assertSame(
             ['corrected re-send? accession A' . $this->token . ' was posted from an earlier file as ' . $this->code . ' x1; post this line too, or skip it'],
             $this->problems($changed)
         );
+
+        // A person releases the corrected line: both post, on the visit's encounter.
+        QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$changed]);
+        $this->assertSame(2, $this->post()->posted);
+        $this->assertSame(['posted', 'posted'], [$this->line($changed)['status'], $this->line($another)['status']]);
         $this->assertSame($encounter, $this->line($another)['encounter'], 'the same visit and date reuse the encounter');
         $this->assertCount(2, QueryUtils::fetchRecords("SELECT 1 FROM `billing` WHERE `encounter` = ? AND `code_type` = 'ICD10'", [$encounter]), 'diagnoses are not added twice');
-
-        // A person releases the corrected line.
-        QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$changed]);
-        $this->assertSame(1, $this->post()->posted);
-        $this->assertSame('posted', $this->line($changed)['status']);
     }
 
     public function testTheColumn2CodeOfAnNcciPairWaitsForAPersonAndPostsWith59(): void
@@ -1650,9 +1659,11 @@ class ChargePosterTest extends TestCase
             $this->row(['chg_cpt' => $this->bareCode, 'chg_mod1' => 'XU', 'chg_dos' => '08/22/2026', 'enc_admit_date' => '08/22/2026', 'chg_accession' => 'K' . $this->token]),
         ]);
 
-        // One exam or two is a person's call: the column 2 line waits, the rest post.
-        $this->assertSame(4, $this->post()->posted);
-        $this->assertSame(['posted', 'held'], [$this->line($column1)['status'], $this->line($column2)['status']]);
+        // One exam or two is a person's call: the column 2 line is held, its visit's column 1
+        // line waits with it, the other days post.
+        $this->assertSame(3, $this->post()->posted);
+        $this->assertSame(['held', 'held'], [$this->line($column1)['status'], $this->line($column2)['status']]);
+        $this->assertWaitsForItsVisit($column1, 1);
         $this->assertSame(
             ['NCCI pair: ' . $this->bareCode . ' and ' . $this->code . ' for this patient on 2026-08-20: one exam or two?'
                 . ' Post it with 59 when it was a distinct service (another session or site), or skip it'],
@@ -1665,9 +1676,10 @@ class ChargePosterTest extends TestCase
         $this->assertSame([true, false], [$held[0]->cciPair, $held[0]->cci], 'the review page offers Post with 59');
         $this->assertSame(0, $this->post()->posted, 'it stays held on the next run');
 
-        // A person says it was a distinct service.
+        // A person says it was a distinct service: the pair posts together.
         $this->assertTrue((new ReviewRepository(new ChargeRowParser(), new PayerMap()))->release($column2, new \DateTimeImmutable(self::NOW)));
-        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame(2, $this->post()->posted);
+        $this->assertSame($this->line($column1)['encounter'], $this->line($column2)['encounter']);
         $this->assertSame(
             ['26', 'RT:59', '', '26', 'XU'],
             array_map($this->billedModifier(...), [$column1, $column2, $otherDay, $distinct, $withXu])
@@ -1682,16 +1694,18 @@ class ChargePosterTest extends TestCase
             $this->row(['chg_cpt' => $this->bareCode, 'chg_accession' => 'H' . $this->token]),
         ]);
 
-        $this->assertSame(1, $this->post()->posted);
-        $this->assertSame(['posted', 'held'], [$this->line($column1)['status'], $this->line($column2)['status']]);
+        $this->assertSame(0, $this->post()->posted);
+        $this->assertSame(['held', 'held'], [$this->line($column1)['status'], $this->line($column2)['status']]);
+        $this->assertWaitsForItsVisit($column1, 1);
         $this->assertSame(
             ['NCCI: ' . $this->bareCode . ' is not billed with ' . $this->code . ' for this patient on 2026-08-20 (no modifier allowed); post it anyway, or skip it'],
             $this->problems($column2)
         );
 
-        // A person posts it anyway: as sent, no 59.
+        // A person posts it anyway: as sent, no 59, with the column 1 line.
         QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$column2]);
-        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame(2, $this->post()->posted);
+        $this->assertSame('posted', $this->line($column1)['status']);
         $this->assertSame('', $this->billedModifier($column2));
     }
 
@@ -1728,11 +1742,12 @@ class ChargePosterTest extends TestCase
             $this->row(['chg_cpt' => $this->bareCode, 'chg_mod1' => 'LT', 'chg_dos' => '08/22/2026', 'enc_admit_date' => '08/22/2026', 'chg_accession' => 'L' . $this->token]),
         ]);
 
-        $this->assertSame(2, $this->post()->posted);
+        // Each column 1 line waits with its visit's column 2 line.
+        $this->assertSame(0, $this->post()->posted);
         $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
         $this->assertTrue($review->release($rightColumn2, new \DateTimeImmutable(self::NOW)));
         $this->assertTrue($review->release($both2, new \DateTimeImmutable(self::NOW)));
-        $this->assertSame(2, $this->post()->posted);
+        $this->assertSame(4, $this->post()->posted);
         $this->assertSame(
             ['26:LT', 'RT:59', '26:50', 'LT:59'],
             array_map($this->billedModifier(...), [$leftColumn1, $rightColumn2, $both1, $both2])
@@ -1746,8 +1761,9 @@ class ChargePosterTest extends TestCase
 
         $result = $this->post();
 
-        $this->assertSame([1, 0], [$result->posted, $result->duplicates]);
-        $this->assertSame(['posted', 'held'], [$this->line($first)['status'], $this->line($second)['status']]);
+        $this->assertSame([0, 0], [$result->posted, $result->duplicates]);
+        $this->assertSame(['held', 'held'], [$this->line($first)['status'], $this->line($second)['status']]);
+        $this->assertWaitsForItsVisit($first, 1);
         $this->assertSame([$this->repeatProblem('A' . $this->token)], $this->problems($second));
 
         // A person posts it as a repeat by the same physician.
@@ -1755,7 +1771,7 @@ class ChargePosterTest extends TestCase
             "UPDATE `gifford_charge_line` SET `released` = 1, `added_modifier` = '76' WHERE `id` = ?",
             [$second]
         );
-        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame(2, $this->post()->posted);
         $this->assertSame(
             ['26:76', '125.50'],
             self::text2(QueryUtils::querySingleRow('SELECT `modifier`, `fee` FROM `billing` WHERE `id` = ?', [$this->line($second)['billing_id']]))
@@ -1995,9 +2011,10 @@ class ChargePosterTest extends TestCase
         ]);
         $result = $this->post();
         // held and measures count every pending line in the database, this test's and others'.
-        $this->assertSame(1, $result->posted, 'the CT waits, the other line of the visit posts');
+        $this->assertSame(0, $result->posted, 'the CT waits for its answers, the other line of the visit with it');
         $this->assertGreaterThanOrEqual(1, $result->measures);
-        $this->assertSame(['held', 'posted'], [$this->line($lineId)['status'], $this->line($other)['status']]);
+        $this->assertSame(['held', 'held'], [$this->line($lineId)['status'], $this->line($other)['status']]);
+        $this->assertWaitsForItsVisit($other, 1);
         $this->assertSame([MeasureRepository::PROBLEM], $this->problems($lineId));
         $measure = QueryUtils::querySingleRow('SELECT * FROM `gifford_measure` WHERE `line_id` = ?', [$lineId]);
         $this->assertIsArray($measure);
@@ -2020,15 +2037,16 @@ class ChargePosterTest extends TestCase
         $this->assertFalse($repository->answer($measureId, ['364' => 1, '405' => 0, '406' => 2], 7, $now), 'answered once');
         $this->assertSame([], array_filter($repository->pending(), fn ($p): bool => $p->mrn === $this->mrn));
 
-        $this->assertSame(1, $this->post()->posted);
+        // Answered, the CT posts with its G-codes and the line that waited, on one claim.
+        $this->assertSame(2, $this->post()->posted);
         $line = $this->line($lineId);
         $this->assertSame(['posted', self::text($this->line($other)['encounter'])], [$line['status'], self::text($line['encounter'])], 'into the visit\'s encounter');
         $billing = QueryUtils::fetchRecords(
             // The site may price 71250 itself, so its text and fee aren't this test's.
             'SELECT `code_type`, `code`, IF(`code_type` = \'HCPCS\', `code_text`, \'\') AS `text`, `modifier`, `fee` <> 0 AS `priced`,'
             . ' `authorized`, `justify`, `provider_id`, `user` FROM `billing`'
-            . ' WHERE `encounter` = ? AND `code_type` <> \'ICD10\' AND `id` >= ? ORDER BY `id`',
-            [$line['encounter'], $line['billing_id']]
+            . ' WHERE `encounter` = ? AND `code_type` <> \'ICD10\' AND `id` >= ? AND `id` <> ? ORDER BY `id`',
+            [$line['encounter'], $line['billing_id'], $this->line($other)['billing_id']]
         );
         $this->assertSame([
             ['CPT4', '71250', '', '26', '1', '1', 'ICD10|I50.20:ICD10|Z95.811:', (string) $this->providerId, ''],
@@ -2078,17 +2096,10 @@ class ChargePosterTest extends TestCase
 
         $this->post();
 
-        $this->assertSame(['posted', 'held'], [$this->line($chest)['status'], $this->line($abdomen)['status']]);
+        // The chest CT needs no coder, but waits for its visit's abdomen, which does.
+        $this->assertSame(['held', 'held'], [$this->line($chest)['status'], $this->line($abdomen)['status']]);
+        $this->assertWaitsForItsVisit($chest, 1);
         $this->assertSame([MeasureRepository::PROBLEM], $this->problems($abdomen));
-        $row = QueryUtils::querySingleRow('SELECT * FROM `gifford_measure` WHERE `line_id` = ?', [$chest]);
-        $this->assertIsArray($row);
-        $this->assertSame(['answered', '{"364":0,"405":0,"406":0}', 0], [$row['status'], $row['answers_json'], self::int($row['answered_by'])]);
-        $codes = QueryUtils::fetchTableColumn(
-            "SELECT `code` FROM `billing` WHERE `encounter` = ? AND `code_type` = 'HCPCS' AND `activity` = 1 ORDER BY `id`",
-            'code',
-            [$this->line($chest)['encounter']]
-        );
-        $this->assertSame(['G9551', 'G9557'], $codes, 'no lesion and no thyroid nodule go on the claim; 364 sends nothing');
 
         // The coder sees what was read for the abdomen, and the answer is still theirs.
         $pending = array_values(array_filter($repository->pending(), fn ($p): bool => $p->mrn === $this->mrn));
@@ -2104,8 +2115,18 @@ class ChargePosterTest extends TestCase
         $repository->saveSuggestions('B' . $this->token, [$sure(Measure::M364), $sure(Measure::M405)], 'run-2', $now);
         $this->assertSame(1, $repository->applySuggestions('B' . $this->token, $now));
         $this->assertSame(0, $repository->applySuggestions('B' . $this->token, $now), 'answered once');
-        $this->assertSame(1, $this->post()->posted);
-        $this->assertSame('posted', $this->line($abdomen)['status']);
+        $this->assertSame(2, $this->post()->posted);
+        $this->assertSame(['posted', 'posted'], [$this->line($chest)['status'], $this->line($abdomen)['status']]);
+        $row = QueryUtils::querySingleRow('SELECT * FROM `gifford_measure` WHERE `line_id` = ?', [$chest]);
+        $this->assertIsArray($row);
+        $this->assertSame(['answered', '{"364":0,"405":0,"406":0}', 0], [$row['status'], $row['answers_json'], self::int($row['answered_by'])]);
+        $codes = QueryUtils::fetchTableColumn(
+            "SELECT `code` FROM `billing` WHERE `encounter` = ? AND `code_type` = 'HCPCS' AND `activity` = 1 ORDER BY `id`",
+            'code',
+            [$this->line($chest)['encounter']]
+        );
+        // The chest CT's no lesion and no thyroid nodule, then the abdomen's no lesion; 364 sends nothing.
+        $this->assertSame(['G9551', 'G9557', 'G9551'], $codes);
     }
 
     public function testAChargeWithNoMeasurePostsAndAHeldOneCanBeReleased(): void
@@ -2264,12 +2285,12 @@ class ChargePosterTest extends TestCase
         $this->assertSame(['Q99.9Z'], $dx->invalidCodes([$first, 'Q99.9Z']));
         $before = $dx->tally();
 
-        // No reason for a coder: agreed, and the first accession posts while the other waits.
+        // No reason for a coder: agreed, but the first accession waits for the other's codes.
         $this->assertTrue($dx->saveSuggestion('A' . $this->token, [['code' => $first, 'confidence' => 'high', 'rationale' => '']], DxDecision::suggestion([$first]), 'run-1', $now));
         $this->post(dx: $dx);
 
-        $this->assertSame(['posted', 'held'], [$this->line($one)['status'], $this->line($two)['status']]);
-        $this->assertSame([['ICD10', $first, ''], ['CPT4', $this->code, "ICD10|$first:"]], $this->billed($one));
+        $this->assertSame(['held', 'held'], [$this->line($one)['status'], $this->line($two)['status']]);
+        $this->assertWaitsForItsVisit($one, 1);
 
         // No suggestion for the second accession: it posts with Gifford's code, and the encounter gains it.
         $this->assertTrue($dx->saveSuggestion('B' . $this->token, [], DxDecision::gifford([$second]), 'run-1', $now));
@@ -2303,8 +2324,9 @@ class ChargePosterTest extends TestCase
             $this->row(['chg_cpt' => '77067', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM . ",$family,$knee"]),
             $this->row(['chg_cpt' => '77063', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM . ",$family,$knee"]),
             $this->row(['chg_cpt' => '77067', 'enc_dx_codes' => '', 'pat_mrn' => $this->mrn . 'B', 'encounter_num' => 'GH-B' . $this->token, 'chg_accession' => 'D' . $this->token]),
-            $this->row(['chg_accession' => 'B' . $this->token]),
-            $this->row(['chg_cpt' => $this->bareCode, 'chg_accession' => 'C' . $this->token]),
+            // On a visit of their own: on the screening's, it would wait for their coder.
+            $this->row(['chg_accession' => 'B' . $this->token, 'encounter_num' => 'GH-O' . $this->token]),
+            $this->row(['chg_cpt' => $this->bareCode, 'chg_accession' => 'C' . $this->token, 'encounter_num' => 'GH-O' . $this->token]),
         ]);
         $before = $dx->tally();
         $waiting = fn (): array => array_values(array_filter($dx->pending(), fn ($p): bool => str_ends_with($p->accession, $this->token)));
@@ -2371,8 +2393,9 @@ class ChargePosterTest extends TestCase
             $this->row(['chg_cpt' => '76642', 'chg_mod1' => 'LT', 'enc_dx_codes' => ''] + $later('C', '09/02/2026') + $benign),
             // A call back a coder has already coded keeps the coder's codes.
             $this->row(['chg_cpt' => '76642', 'chg_mod1' => 'RT', 'enc_dx_codes' => $pain] + $later('D', '09/03/2026') + $benign),
-            // Another exam on the day of the mammogram waits for a coder.
-            $this->row(['chg_accession' => $accession('G')] + $later('B', '09/01/2026')),
+            // Another exam on the day of the mammogram waits for a coder (on a visit of its
+            // own: on the mammogram's, the mammogram would wait with it).
+            $this->row(['chg_accession' => $accession('G'), 'encounter_num' => 'GH-G' . $this->token] + $later('B', '09/01/2026')),
             // Another patient's screening was negative: her diagnostic mammogram is no call back.
             $this->row(['chg_cpt' => '77067', 'enc_dx_codes' => DxRule::SCREENING_MAMMOGRAM, 'encounter_num' => 'GH-E' . $this->token, 'chg_accession' => $accession('E')]
                 + $other + $read('IMPRESSION: Negative. BI-RADS Category 1.')),
@@ -2483,13 +2506,14 @@ class ChargePosterTest extends TestCase
         $this->assertSame(['duplicate', 'duplicate'], [$this->line($asSent)['status'], $this->line($corrected)['status']]);
     }
 
-    public function testACodeOnTheHoldListIsHeldUntilItIsTakenOffAndTheVisitsOtherLinePosts(): void
+    public function testACodeOnTheHoldListIsHeldUntilItIsTakenOffAndTheVisitsOtherLineWaitsWithIt(): void
     {
         [$onHold, $other] = $this->stage([$this->row(), $this->row(['chg_cpt' => $this->bareCode])]);
         $list = 'ZZ9ZZ, ' . strtolower($this->code);
 
         $this->post(holdCodes: $list);
-        $this->assertSame(['held', 'posted'], [$this->line($onHold)['status'], $this->line($other)['status']]);
+        $this->assertSame(['held', 'held'], [$this->line($onHold)['status'], $this->line($other)['status']]);
+        $this->assertWaitsForItsVisit($other, 1);
         $this->assertSame([HoldCodes::problem('CPT4', $this->code)], $this->problems($onHold));
         $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
         $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $onHold));
@@ -2499,12 +2523,62 @@ class ChargePosterTest extends TestCase
         // A person cannot post it anyway: only the list lets it go.
         QueryUtils::sqlStatementThrowException('UPDATE `gifford_charge_line` SET `released` = 1 WHERE `id` = ?', [$onHold]);
         $this->post(holdCodes: $list);
-        $this->assertSame('held', $this->line($onHold)['status']);
+        $this->assertSame(['held', 'held'], [$this->line($onHold)['status'], $this->line($other)['status']]);
 
-        // Off the list, it posts on the next run, onto the visit's encounter.
+        // Off the list, it posts on the next run with the line that waited, on one encounter.
         $this->post(holdCodes: 'ZZ9ZZ');
-        $this->assertSame('posted', $this->line($onHold)['status']);
+        $this->assertSame(['posted', 'posted'], [$this->line($onHold)['status'], $this->line($other)['status']]);
         $this->assertSame($this->line($other)['encounter'], $this->line($onHold)['encounter']);
+    }
+
+    public function testAVisitPostsWholeOnceItsHeldLinesClearOrAreSkipped(): void
+    {
+        $this->price('73030', '26', '25.00');
+        [$skipped, $cleared, $waiting] = $this->stage([
+            $this->row(),
+            $this->row(['chg_cpt' => $this->bareCode, 'chg_accession' => 'B' . $this->token]),
+            $this->row(['chg_cpt' => '73030', 'chg_accession' => 'C' . $this->token]),
+        ]);
+        $both = $this->code . ', ' . $this->bareCode;
+
+        $this->assertSame(0, $this->post(holdCodes: $both)->posted);
+        $this->assertWaitsForItsVisit($waiting, 2);
+        $this->assertStringContainsString('2 other lines of this visit are held; this one posts with them', $this->problems($waiting)[0]);
+
+        // A skipped line no longer holds the visit; the one still held does.
+        $now = new \DateTimeImmutable(self::NOW);
+        $this->assertTrue((new ReviewRepository(new ChargeRowParser(), new PayerMap()))->skip($skipped, $now));
+        $this->assertSame(0, $this->post(holdCodes: $both)->posted);
+        $this->assertWaitsForItsVisit($waiting, 1);
+
+        // Off the list, the held line posts with the one that waited, on one encounter.
+        $this->assertSame(2, $this->post(holdCodes: $this->code)->posted);
+        $this->assertSame(['skipped', 'posted', 'posted'], [$this->line($skipped)['status'], $this->line($cleared)['status'], $this->line($waiting)['status']]);
+        $this->assertSame($this->line($cleared)['encounter'], $this->line($waiting)['encounter']);
+    }
+
+    public function testAWaitingLineAPersonReleasesPostsWithoutTheHeldOne(): void
+    {
+        [$onHold, $waiting] = $this->stage([$this->row(), $this->row(['chg_cpt' => $this->bareCode, 'chg_accession' => 'B' . $this->token])]);
+        $this->post(holdCodes: $this->code);
+        $this->assertWaitsForItsVisit($waiting, 1);
+
+        $this->assertTrue((new ReviewRepository(new ChargeRowParser(), new PayerMap()))->release($waiting, new \DateTimeImmutable(self::NOW)));
+        $this->assertSame(1, $this->post(holdCodes: $this->code)->posted);
+        $this->assertSame(['held', 'posted'], [$this->line($onHold)['status'], $this->line($waiting)['status']]);
+    }
+
+    public function testARowHeldBeforeItIsReadDoesNotHoldItsVisit(): void
+    {
+        // A reversal comes with units -1: it never posts, and the visit's charge does.
+        [$charge, $reversal] = $this->stage([
+            $this->row(),
+            $this->row(['chg_cpt' => $this->bareCode, 'chg_units' => '-1', 'chg_accession' => 'B' . $this->token]),
+        ]);
+
+        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame(['posted', 'held'], [$this->line($charge)['status'], $this->line($reversal)['status']]);
+        $this->assertStringNotContainsString(ChargePoster::VISIT_PREFIX, implode("\n", $this->problems($reversal)));
     }
 
     public function testAHeldCodeChangedToOneOffTheListPosts(): void
@@ -2639,6 +2713,15 @@ class ChargePosterTest extends TestCase
             dx: $dx,
             holdCodes: HoldCodes::fromSetting($holdCodes),
         );
+    }
+
+    /** The line waits with a "visit held:" problem for the $held other lines of its visit. */
+    private function assertWaitsForItsVisit(int $lineId, int $held): void
+    {
+        $this->assertSame('held', self::text($this->line($lineId)['status']));
+        $problems = $this->problems($lineId);
+        $this->assertCount(1, $problems);
+        $this->assertStringStartsWith(ChargePoster::VISIT_PREFIX . ' ' . $held . ' other line', $problems[0]);
     }
 
     /**
