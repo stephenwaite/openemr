@@ -21,6 +21,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\BcbsvtPriorApproval;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\GenericPayers;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\HoldCodes;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SupplementFirst;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
@@ -141,6 +142,7 @@ final readonly class ReviewRepository
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, PriceBook::EXPECTED_DENIAL_PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::CCI_PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::REFERRER_PREFIX)) !== [],
+                array_filter($problems, static fn (string $p): bool => str_starts_with($p, HoldCodes::PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::ACCIDENT_PREFIX)) !== [],
                 $this->genericPayers(self::text($row['mrn'] ?? null), self::int($row['line_number'] ?? null), $raw),
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, BcbsvtPriorApproval::PREFIX)) !== [],

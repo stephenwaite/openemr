@@ -29,7 +29,9 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\VaCommunityCare;
  * the practice's own coding screen has always auto-coded it. So does a screening call
  * back: the additional imaging after a screening mammogram read as BI-RADS 0, which the
  * Vermont payers cover as part of the screening only with an abnormal-mammogram
- * diagnosis first (Blue Cross VT provider handbook, section 6.7D).
+ * diagnosis first (Vermont DFR insurance bulletin 200, for every Vermont plan; Blue Cross
+ * VT provider handbook, section 6.7D). The additional views may come under the screening
+ * code itself, with modifier 52 when one-sided, as the bulletin has it.
  */
 final class DxRule
 {
@@ -61,6 +63,12 @@ final class DxRule
 
     /** How long after the screening its additional imaging still counts as the call back. */
     public const CALL_BACK_DAYS = 90;
+
+    /** Low-dose CT lung cancer screening. */
+    public const LUNG_SCREENING_CPT = '71271';
+
+    /** Personal history of nicotine dependence: the smoking status taken when Gifford sends none. */
+    public const FORMER_SMOKER = 'Z87.891';
 
     public const MEDICAID = 'medicaid';
     public const MEDICARE = 'medicare';
@@ -125,9 +133,10 @@ final class DxRule
      * and no coder; null when the exam does not say. A screening mammogram (every
      * procedure code on the accession is the screening or its 3-D add-on) posts with
      * Z12.31, then the first other code Gifford sent that is valid for coding (a family
-     * history, say). A screening call back (isCallBackExam(), after a screening read as
-     * BI-RADS 0) posts with R92.8, then the first other valid code Gifford sent that is
-     * not the screening code: the procedure code and the side stay as Gifford sent them.
+     * history, say). A screening call back (isCallBackExam() or the screening codes
+     * again, after a screening read as BI-RADS 0) posts with R92.8, then the first other
+     * valid code Gifford sent that is not the screening code: the procedure code, the
+     * modifier and the side stay as Gifford sent them.
      *
      * @param list<string> $cpts the accession's procedure codes
      * @param list<string> $gifford the codes Gifford sent for the visit
@@ -137,15 +146,86 @@ final class DxRule
      */
     public static function byExam(array $cpts, array $gifford, array $invalid, bool $followsIncompleteScreening = false): ?DxDecision
     {
-        if ($cpts !== [] && array_diff($cpts, self::SCREENING_MAMMOGRAM_CPTS) === [] && !in_array(self::SCREENING_MAMMOGRAM, $invalid, true)) {
-            return DxDecision::exam(self::withSecond(self::SCREENING_MAMMOGRAM, $gifford, $invalid, []), self::EXAM_SOURCE);
-        }
-        if ($followsIncompleteScreening && self::isCallBackExam($cpts) && !in_array(self::CALL_BACK, $invalid, true)) {
+        // The call back first: additional views charged under the screening code are one too.
+        if (
+            $followsIncompleteScreening
+            && (self::isCallBackExam($cpts) || self::isScreeningMammogram($cpts))
+            && !in_array(self::CALL_BACK, $invalid, true)
+        ) {
             // A screening code is never a call back's diagnosis.
             return DxDecision::exam(self::withSecond(self::CALL_BACK, $gifford, $invalid, [self::SCREENING_MAMMOGRAM]), self::CALL_BACK_SOURCE);
         }
+        if (self::isScreeningMammogram($cpts) && !in_array(self::SCREENING_MAMMOGRAM, $invalid, true)) {
+            return DxDecision::exam(self::withSecond(self::SCREENING_MAMMOGRAM, $gifford, $invalid, []), self::EXAM_SOURCE);
+        }
 
         return null;
+    }
+
+    /**
+     * The diagnoses a charge posts with, with the patient's smoking status on a low-dose CT
+     * lung cancer screening. Medicare pays one only with a current cigarette smoker (F17.21-)
+     * or former smoker (Z87.891) code on the line (NCD 210.14), which the report itself does
+     * not state. The codes stand when they already carry one. Otherwise the first such code
+     * Gifford sent for the visit is taken, wherever it sits in their list, else Z87.891, the
+     * coders' code for the exam (Stephen Waite, 2026-12-21), unless another nicotine code
+     * (F17.200, say) says the patient smokes now: then the codes stand. It goes second, after the first
+     * code, in place of a second one: a charge takes DxRepository::MAX_CODES.
+     *
+     * @param list<string> $codes the codes the charge would post with, in claim order
+     * @param list<string> $gifford the codes Gifford sent for the visit, in file order
+     * @return list<string>
+     */
+    public static function withSmokingStatus(string $cpt, array $codes, array $gifford): array
+    {
+        if (strtoupper(trim($cpt)) !== self::LUNG_SCREENING_CPT || array_filter($codes, self::isSmokingStatus(...)) !== []) {
+            return $codes;
+        }
+        $status = array_values(array_filter($gifford, self::isSmokingStatus(...)))[0] ?? null;
+        // Another current nicotine code (F17.200, F17.290, ...) says the patient smokes now:
+        // Z87.891, former smoker, would contradict it, so the codes stand for a coder to see.
+        if ($status === null && array_filter([...$codes, ...$gifford], self::isOtherNicotine(...)) !== []) {
+            return $codes;
+        }
+        $status ??= self::FORMER_SMOKER;
+        if ($codes === []) {
+            return [$status];
+        }
+
+        return array_slice([$codes[0], $status, ...array_slice($codes, 1)], 0, DxRepository::MAX_CODES);
+    }
+
+    /**
+     * Whether the code is a nicotine dependence code other than the cigarette ones (F17.20-,
+     * F17.22-, F17.29-).
+     */
+    private static function isOtherNicotine(string $code): bool
+    {
+        $c = strtoupper(trim($code));
+
+        return str_starts_with($c, 'F17.') && !self::isSmokingStatus($c);
+    }
+
+    /**
+     * Whether the code is one NCD 210.14 takes as the smoking status: Z87.891 or a billable
+     * F17.21- (cigarettes).
+     */
+    private static function isSmokingStatus(string $code): bool
+    {
+        $c = strtoupper(trim($code));
+
+        return $c === self::FORMER_SMOKER || preg_match('/^F17\.21[0-9]$/', $c) === 1;
+    }
+
+    /**
+     * Whether every procedure code on the accession is the screening mammogram or its 3-D
+     * add-on.
+     *
+     * @param list<string> $cpts the accession's procedure codes
+     */
+    public static function isScreeningMammogram(array $cpts): bool
+    {
+        return $cpts !== [] && array_diff($cpts, self::SCREENING_MAMMOGRAM_CPTS) === [];
     }
 
     /**

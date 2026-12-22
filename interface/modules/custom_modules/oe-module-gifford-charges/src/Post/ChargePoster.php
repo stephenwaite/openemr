@@ -18,6 +18,7 @@ namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Post;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Cci\CciEdits;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Cci\CciIndicator;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRepository;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRule;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\ExamLists;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\Measure;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\MeasureAnswers;
@@ -57,6 +58,9 @@ use Psr\Clock\ClockInterface;
  *   provider on the site, the visit's lines disagree on place of service (or with the
  *   encounter already posted), or the visit number is too long for the encounter;
  * - it has no price;
+ * - its code is on the Hold These Codes setting (HoldCodes), until the code is taken off
+ *   the list: a person cannot release it. A line whose code a person changed is checked by
+ *   its new code;
  * - the visit has no encounter yet and the file names no referring provider (prov_ref_npi
  *   is not a 10-digit NPI): the claim would go out without the ordering provider, which
  *   Medicare requires on a diagnostic exam. Until a person releases it, to post without one
@@ -83,7 +87,14 @@ use Psr\Clock\ClockInterface;
  *
  * A charge that needs quality measure answers (MeasureRules) is held until the coder
  * answers, or releases it, on Fees > Quality Measures; it then posts with the claims
- * measures' G-codes beside it. The visit's other lines post meanwhile.
+ * measures' G-codes beside it.
+ *
+ * A visit posts whole: while any of its lines is held, its other lines wait with a
+ * "visit held:" problem, so the claim never goes out without part of the visit (Stephen
+ * Waite, 2026-12-21: Medicare doesn't count a quality code sent after its procedure).
+ * A skipped line no longer holds the visit, and a waiting line a person releases posts
+ * anyway. A row held before it is read (a reversal or addendum, a row that doesn't
+ * parse) doesn't hold its visit.
  *
  * With a DxRepository (the Code Diagnoses From the Report setting), a charge posts with its
  * accession's diagnoses, read from the report and agreed or confirmed (DxRule), not with
@@ -128,6 +139,9 @@ final readonly class ChargePoster
     /** The start of the problem an accident claim missing its date or state holds a line with. */
     public const ACCIDENT_PREFIX = 'accident claim:';
 
+    /** The start of the problem a line waits with while another line of its visit is held. */
+    public const VISIT_PREFIX = 'visit held:';
+
     /** The modifier added to the column 2 code of an NCCI pair that allows one. */
     private const DISTINCT_SERVICE = '59';
 
@@ -157,6 +171,7 @@ final readonly class ChargePoster
         private MeasureRepository $measures = new MeasureRepository(),
         private CciEdits $cci = new CciEdits(),
         private ?DxRepository $dx = null,
+        private ?HoldCodes $holdCodes = null,
         private PatientPayers $patientPayers = new PatientPayers(),
         private ExamLists $examLists = new ExamLists(),
     ) {
@@ -164,9 +179,10 @@ final readonly class ChargePoster
 
     /**
      * The poster as the site is set up: with the diagnoses read from the report when
-     * $confirmDiagnoses (the Code Diagnoses From the Report setting) is on.
+     * $confirmDiagnoses (the Code Diagnoses From the Report setting) is on, holding the
+     * codes in $holdCodes (the Hold These Codes setting's text).
      */
-    public static function forSite(ClockInterface $clock, bool $confirmDiagnoses): self
+    public static function forSite(ClockInterface $clock, bool $confirmDiagnoses, string $holdCodes = ''): self
     {
         return new self(
             new ChargeLineRepository(),
@@ -176,6 +192,7 @@ final readonly class ChargePoster
             new SiteWriter(),
             $clock,
             dx: $confirmDiagnoses ? new DxRepository() : null,
+            holdCodes: HoldCodes::fromSetting($holdCodes),
         );
     }
 
@@ -227,6 +244,8 @@ final readonly class ChargePoster
             return;
         }
         $first = $group[0]['parsed'];
+        // Lines of this visit held in this run: the rest wait with them.
+        $heldHere = 0;
         $patient = self::patientOf($first);
         $visit = self::encounterOf($first);
         $dateOfService = self::chargeOf($first)->dateOfService;
@@ -407,6 +426,9 @@ final readonly class ChargePoster
             ) {
                 $problems[] = BcbsvtPriorApproval::problem($primaryMnemonic, $charge->codeType, $charge->code);
             }
+            if ($this->holdCodes?->holds($charge->code) === true) {
+                $problems[] = HoldCodes::problem($charge->codeType, $charge->code);
+            }
             // An exam Medicare pays once per patient (the AAA screen): an earlier one on
             // another day is a person's to look at.
             if (!$line->released && $medicare && $pid !== null) {
@@ -479,9 +501,14 @@ final readonly class ChargePoster
                     $result->diagnoses++;
                 }
             }
+            // A lung screening CT carries the smoking status Medicare looks for.
+            if ($diagnoses !== null) {
+                $diagnoses = DxRule::withSmokingStatus($charge->code, $diagnoses, $visit->diagnoses);
+            }
             if ($problems !== [] || $priced === null || $providerId === null || $diagnoses === null) {
                 $this->lines->hold($line->id, $problems, $now);
                 $result->held++;
+                $heldHere++;
                 continue;
             }
             $ready[] = ['line' => $line, 'charge' => $charge, 'priced' => $priced, 'providerId' => $providerId, 'measures' => $needed, 'answers' => $answers, 'diagnoses' => $diagnoses];
@@ -502,6 +529,7 @@ final readonly class ChargePoster
                 $dateOfService->format('Y-m-d')
             )], $now);
             $result->held++;
+            $heldHere++;
             unset($ready[$i]);
         }
         $ready = array_values($ready);
@@ -521,6 +549,7 @@ final readonly class ChargePoster
             if ($cciProblems !== []) {
                 $this->lines->hold($r['line']->id, $cciProblems, $now);
                 $result->held++;
+                $heldHere++;
                 continue;
             }
             $checked[] = ['line' => $r['line'], 'charge' => $r['charge'], 'priced' => $priced, 'providerId' => $r['providerId'], 'measures' => $r['measures'], 'answers' => $r['answers'], 'diagnoses' => $r['diagnoses']];
@@ -528,6 +557,28 @@ final readonly class ChargePoster
         $ready = $checked;
         if ($ready === []) {
             return;
+        }
+        // A visit posts whole: a claim must carry all of it, the quality codes with their
+        // procedure above all (Medicare doesn't count one sent after the procedure). While a
+        // line is held, the visit's other lines wait; they post together once it clears or a
+        // person skips it.
+        if ($heldHere > 0) {
+            $waiting = array_values(array_filter($ready, static fn (array $r): bool => !$r['line']->released));
+            foreach ($waiting as $r) {
+                $this->lines->hold($r['line']->id, [sprintf(
+                    '%s %d other line%s of this visit %s held; this one posts with %s (release it to post it now)',
+                    self::VISIT_PREFIX,
+                    $heldHere,
+                    $heldHere === 1 ? '' : 's',
+                    $heldHere === 1 ? 'is' : 'are',
+                    $heldHere === 1 ? 'it' : 'them'
+                )], $now);
+                $result->held++;
+            }
+            $ready = array_values(array_filter($ready, static fn (array $r): bool => $r['line']->released));
+            if ($ready === []) {
+                return;
+            }
         }
         // Only the newest visit's file speaks for the patient's details; an older file
         // arriving late doesn't undo them.

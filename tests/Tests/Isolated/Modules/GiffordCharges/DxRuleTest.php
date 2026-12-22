@@ -107,8 +107,10 @@ final class DxRuleTest extends TestCase
         $this->assertNull(DxRule::byExam(['77066'], ['Z12.31'], []));
         $this->assertSame(['Z12.31'], DxRule::byExam(['77063', '77067'], ['Z12.31'], [])?->codes);
         $this->assertSame(DxRule::EXAM_SOURCE, DxRule::byExam(['77067'], [], [])?->exam);
-        // A screening is one whatever its last screening was read as.
-        $this->assertSame(['Z12.31', 'R92.8'], DxRule::byExam(['77067'], ['R92.8'], [], true)?->codes);
+        // With or without a second code from Gifford, when no incomplete screening came before.
+        $this->assertSame(['Z12.31', 'R92.8'], DxRule::byExam(['77067'], ['R92.8'], [])?->codes);
+        // R92.8 is not in the site's code set: the screening code is all the exam can say.
+        $this->assertSame(['Z12.31'], DxRule::byExam(['77067'], ['Z12.31'], ['R92.8'], true)?->codes);
     }
 
     /**
@@ -126,6 +128,8 @@ final class DxRuleTest extends TestCase
             'the screening code never follows' => [['77065'], ['Z12.31', 'N64.4'], [], true, ['R92.8', 'N64.4']],
             'only the screening code from Gifford' => [['77065'], ['Z12.31'], [], true, ['R92.8']],
             'an invalid code from Gifford is passed over' => [['77065'], ['Q99.9Z', 'N63.20'], ['Q99.9Z'], true, ['R92.8', 'N63.20']],
+            'additional views under the screening code' => [['77067'], ['Z12.31'], [], true, ['R92.8']],
+            'the screening code with its 3-D add-on' => [['77063', '77067'], ['Z12.31', 'N63.10'], [], true, ['R92.8', 'N63.10']],
             'the screening was not read as incomplete' => [['77065'], ['R92.1'], [], false, null],
             'another exam on the accession' => [['77065', '71046'], ['R92.1'], [], true, null],
             'the add-on alone' => [['G0279'], ['R92.1'], [], true, null],
@@ -159,6 +163,40 @@ final class DxRuleTest extends TestCase
 
         $this->assertSame([DxSource::Exam, ['R92.8', 'N63.10']], [$callBack->source, $callBack->codes]);
         $this->assertSame([DxSource::Suggestion, ['R92.1'], ''], [$diagnostic->source, $diagnostic->codes, $diagnostic->exam]);
+    }
+
+    /**
+     * @return array<string, array{string, list<string>, list<string>, list<string>}>
+     *
+     * @codeCoverageIgnore Data providers run before coverage instrumentation starts.
+     */
+    public static function smokingStatusProvider(): array
+    {
+        return [
+            'screening code alone takes Z87.891' => ['71271', ['Z12.2'], ['Z12.2'], ['Z12.2', 'Z87.891']],
+            'a second code gives way to it' => ['71271', ['Z12.2', 'I25.10'], ['Z12.2', 'I25.10'], ['Z12.2', 'Z87.891']],
+            'Gifford\'s current smoker code past the first two' => ['71271', ['Z12.2', 'I25.10'], ['Z12.2', 'I25.10', 'K76.0', 'F17.210'], ['Z12.2', 'F17.210']],
+            'Gifford\'s Z87.891 past the first two' => ['71271', ['R91.1', 'Z12.2'], ['R91.1', 'Z12.2', 'Z87.891'], ['R91.1', 'Z87.891']],
+            'already carries F17.211' => ['71271', ['F17.211', 'Z12.2'], ['F17.211', 'Z12.2'], ['F17.211', 'Z12.2']],
+            'already carries Z87.891 second' => ['71271', ['Z12.2', 'Z87.891'], [], ['Z12.2', 'Z87.891']],
+            'F17.21 is not billable' => ['71271', ['Z12.2'], ['F17.21'], ['Z12.2']],
+            'no codes at all' => ['71271', [], [], ['Z87.891']],
+            'a current nicotine code that is not cigarettes stands' => ['71271', ['F17.200', 'Z12.2'], ['F17.200', 'Z12.2'], ['F17.200', 'Z12.2']],
+            'Gifford sent F17.290 past the first two: no Z87.891' => ['71271', ['Z12.2', 'R91.1'], ['Z12.2', 'R91.1', 'F17.290'], ['Z12.2', 'R91.1']],
+            'a cigarette code wins over another nicotine code' => ['71271', ['Z12.2'], ['F17.200', 'F17.210'], ['Z12.2', 'F17.210']],
+            'another exam is left alone' => ['71250', ['R91.1'], ['R91.1'], ['R91.1']],
+        ];
+    }
+
+    /**
+     * @param list<string> $codes
+     * @param list<string> $gifford
+     * @param list<string> $expected
+     */
+    #[DataProvider('smokingStatusProvider')]
+    public function testALungScreeningCarriesTheSmokingStatus(string $cpt, array $codes, array $gifford, array $expected): void
+    {
+        $this->assertSame($expected, DxRule::withSmokingStatus($cpt, $codes, $gifford));
     }
 
     public function testPayerClass(): void

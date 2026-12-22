@@ -179,7 +179,7 @@ class ReviewRepositoryTest extends TestCase
         $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
         $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $approval));
         $this->assertCount(1, $held);
-        $this->assertSame([true, false], [$held[0]->priorApproval, $held[0]->accident]);
+        $this->assertSame([true, false, false], [$held[0]->priorApproval, $held[0]->accident, $held[0]->onHold]);
 
         $this->assertTrue($review->release($approval, new \DateTimeImmutable('2026-10-22 11:00:00')));
         $this->assertSame(

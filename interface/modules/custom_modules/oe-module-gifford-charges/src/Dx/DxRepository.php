@@ -213,9 +213,10 @@ final readonly class DxRepository
 
     /**
      * Whether the accession is a screening call back: a diagnostic mammogram or breast
-     * ultrasound (DxRule::isCallBackExam()) whose patient's last screening mammogram, in
-     * the DxRule::CALL_BACK_DAYS up to and including its date of service, was read as
-     * BI-RADS 0. The category comes from the screening's report as Gifford sent it; a
+     * ultrasound (DxRule::isCallBackExam()), or additional views charged under the
+     * screening code (DxRule::isScreeningMammogram()), whose patient's last screening
+     * mammogram on another accession, in the DxRule::CALL_BACK_DAYS up to and including
+     * its date of service, was read as BI-RADS 0. The category comes from the screening's report as Gifford sent it; a
      * screening done elsewhere, or sent before the reports came with the charges, is not
      * seen.
      *
@@ -223,7 +224,7 @@ final readonly class DxRepository
      */
     public function followsIncompleteScreening(string $accession, array $cpts): bool
     {
-        if (!DxRule::isCallBackExam($cpts)) {
+        if (!DxRule::isCallBackExam($cpts) && !DxRule::isScreeningMammogram($cpts)) {
             return false;
         }
         $exam = QueryUtils::fetchRecords(
