@@ -81,6 +81,8 @@
       checks the same way vendor/ is excluded.
   -->
   <exclude-pattern>*/interface/modules/custom_modules/oe-module-claimrev-connect/*</exclude-pattern>
+  <!-- oe-module-logicoy-erx (logicoy/oe-module-logicoy-erx) likewise. -->
+  <exclude-pattern>*/interface/modules/custom_modules/oe-module-logicoy-erx/*</exclude-pattern>
   <!--
       ci/api-explorer/run.sh clones openemr/oe-module-api-explorer into
       /devtools/oe-module-api-explorer/ on every smoke run. It is third-party

@@ -68,6 +68,7 @@ return RectorConfig::configure()
     // vendor/ is skipped.
     ->withSkip([
         __DIR__ . '/interface/modules/custom_modules/oe-module-claimrev-connect',
+        __DIR__ . '/interface/modules/custom_modules/oe-module-logicoy-erx',
         // The Firehed container compiler inlines closure source code into the
         // compiled container; first-class callables have no closure body to
         // extract, so this rule breaks container compilation for definitions
