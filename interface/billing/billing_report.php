@@ -31,6 +31,7 @@ use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\Common\Session\SessionWrapperFactory;
 use OpenEMR\Core\Header;
 use OpenEMR\Core\OEGlobalsBag;
+use OpenEMR\Events\Billing\BillingManagerPayerWarningsEvent;
 use OpenEMR\OeUI\OemrUI;
 
 require_once OEGlobalsBag::getInstance()->getSrcDir() . '/options.inc.php';
@@ -1160,6 +1161,20 @@ $partners = $x->_utility_array($x->x12_partner_factory());
                                     $last_level_closed = sqlQuery("SELECT `last_level_closed` FROM `form_encounter` WHERE `encounter` = ?", [$iter['enc_encounter']])['last_level_closed'];
                                     $effective_insurances = getEffectiveInsurances($iter['pid'], $iter['enc_date']);
                                     $insuranceCount = count($effective_insurances ?? []);
+                                    // Modules may warn that an offered payer is the wrong one for this claim.
+                                    $warningPid = is_array($iter) && is_numeric($iter['pid'] ?? null) ? (int) $iter['pid'] : 0;
+                                    $warningEncounter = is_array($iter) && is_numeric($iter['enc_encounter'] ?? null) ? (int) $iter['enc_encounter'] : 0;
+                                    $offeredPayers = [];
+                                    foreach ($effective_insurances as $offered) {
+                                        if (is_numeric($offered['provider'] ?? null)) {
+                                            $offeredPayers[] = (int) $offered['provider'];
+                                        }
+                                    }
+                                    $payerWarnings = new BillingManagerPayerWarningsEvent($warningPid, $warningEncounter, $offeredPayers);
+                                    OEGlobalsBag::getInstance()->getKernel()->getEventDispatcher()->dispatch(
+                                        $payerWarnings,
+                                        BillingManagerPayerWarningsEvent::EVENT_NAME
+                                    );
 
                                     foreach ($effective_insurances as $key => $row) {
                                         $insuranceName = sqlQuery("SELECT `name` FROM `insurance_companies` WHERE `id` = ?", [$row['provider']])['name'];
@@ -1192,6 +1207,18 @@ $partners = $x->_utility_array($x->x12_partner_factory());
                                         $lhtml .= '>' . text($xname) . '</option>';
                                     }
                                     $lhtml .= "</select></span>";
+                                    // Each warning names the payer it is about, whichever one is selected.
+                                    foreach (array_unique($offeredPayers) as $offeredPayer) {
+                                        $warnings = $payerWarnings->warningsFor($offeredPayer);
+                                        if ($warnings === []) {
+                                            continue;
+                                        }
+                                        $payerName = QueryUtils::fetchSingleValue('SELECT `name` FROM `insurance_companies` WHERE `id` = ?', 'name', [$offeredPayer]);
+                                        foreach ($warnings as $warning) {
+                                            $lhtml .= "<div class='font-weight-bold text-danger ml-3'><i class='fa fa-exclamation-triangle'></i> "
+                                                . text((is_string($payerName) ? $payerName : '') . ': ' . $warning) . "</div>";
+                                        }
+                                    }
                                     $divPut = true;
 
                                     if (OEGlobalsBag::getInstance()->get('notes_to_display_in_Billing') == 1 || OEGlobalsBag::getInstance()->get('notes_to_display_in_Billing') == 3) {
