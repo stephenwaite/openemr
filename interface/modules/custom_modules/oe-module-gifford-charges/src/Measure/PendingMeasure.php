@@ -44,6 +44,7 @@ final readonly class PendingMeasure
         public ?ReportView $report = null,
         public array $suggestions = [],
         public ?GiffordDetails $details = null,
+        public string $readerNpi = '',
     ) {
     }
 }

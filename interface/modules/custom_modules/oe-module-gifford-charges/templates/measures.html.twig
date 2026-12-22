@@ -90,11 +90,36 @@
                     </form>
                 </td>
             </tr>
-            {% if item.report or item.details %}
+            {% set request = requests[item.id]|default(null) %}
+            {% if item.report or item.details or request %}
             <tr>
                 <td colspan="11" class="border-top-0 pt-0">
                     {{ include('@gifford/report.html.twig', {report: item.report}, with_context = false) }}
                     {{ include('@gifford/details.html.twig', {details: item.details}, with_context = false) }}
+                    {% if request %}
+                    <details class="gifford-addendum">
+                        <summary class="small text-nowrap">{{ 'Addendum request (copy into an email)'|xlt }}</summary>
+                        {% if request.isLate %}
+                            <div class="small text-danger">{{ 'Read %s days ago, more than %s: an addendum this late is not the normal course; answer from the report as written.'|xlt|format(request.daysSinceRead, lateDays) }}</div>
+                        {% endif %}
+                        {% for part in [{key: 'to', label: 'To', rows: 1}, {key: 'subject', label: 'Subject', rows: 1}, {key: 'body', label: 'Body', rows: 12}] %}
+                            {% set fieldId = 'addendum-' ~ item.id ~ '-' ~ part.key %}
+                            <div class="form-group mb-1" style="max-width: 70em;">
+                                <label class="small mb-0" for="{{ fieldId|attr }}">{{ part.label|xlt }}</label>
+                                {% if part.key == 'to' and request.to == '' %}
+                                    <div class="small text-danger">{{ 'No email on the reading radiologist\'s user (matched by NPI): add it under Admin > Users.'|xlt }}</div>
+                                {% else %}
+                                <div class="input-group input-group-sm">
+                                    <textarea class="form-control form-control-sm" id="{{ fieldId|attr }}" rows="{{ part.rows|attr }}" readonly>{{ attribute(request, part.key)|text }}</textarea>
+                                    <div class="input-group-append">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="navigator.clipboard.writeText(document.getElementById({{ fieldId|js_escape }}).value)">{{ 'Copy'|xlt }}</button>
+                                    </div>
+                                </div>
+                                {% endif %}
+                            </div>
+                        {% endfor %}
+                    </details>
+                    {% endif %}
                 </td>
             </tr>
             {% endif %}
