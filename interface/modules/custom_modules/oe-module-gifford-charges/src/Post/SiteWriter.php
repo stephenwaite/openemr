@@ -78,6 +78,32 @@ final class SiteWriter
     }
 
     /**
+     * The patient's policy of this rank in force on the date: its insurance company and
+     * member id; null when there is none.
+     *
+     * @return ?array{provider: int, member: string}
+     */
+    public function policyInForce(int $pid, int $rank, \DateTimeImmutable $date): ?array
+    {
+        $type = self::POLICY_TYPES[$rank] ?? null;
+        if ($type === null) {
+            return null;
+        }
+        $day = $date->format('Y-m-d');
+        $row = QueryUtils::querySingleRow(
+            'SELECT `provider`, `policy_number` FROM `insurance_data` WHERE `pid` = ? AND `type` = ?'
+            . ' AND (`date` IS NULL OR `date` <= ?) AND (`date_end` IS NULL OR `date_end` >= ?)'
+            . ' ORDER BY `date` DESC LIMIT 1',
+            [$pid, $type, $day, $day]
+        );
+        if (!is_array($row) || !is_numeric($row['provider'] ?? null)) {
+            return null;
+        }
+
+        return ['provider' => (int) $row['provider'], 'member' => is_string($row['policy_number'] ?? null) ? $row['policy_number'] : ''];
+    }
+
+    /**
      * Make the policy the patient's policy of its rank from $dateOfService on. Nothing is
      * written when the policy in effect then is already this payer and member id. Otherwise
      * a policy dated $dateOfService is added (or the one already dated that day is

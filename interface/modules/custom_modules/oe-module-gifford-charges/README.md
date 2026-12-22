@@ -130,6 +130,13 @@ in one transaction:
   (`src/Post/VaCommunityCare.php`). When no active insurance company has payer ID `12115`
   the visit is held until one is added. With a number the visit is billed to VA Community
   Care as mapped.
+- **Railroad Medicare stays:** Gifford registers railroad retirees as plain Medicare (the
+  hospital's own claims go to the Medicare contractor either way), so Medicare denies our
+  claim as the Railroad Retirement Board's. Once a person moves the patient's policy to the
+  insurance company with payer ID `00882` (Palmetto GBA), a later visit Gifford sends as
+  Medicare with the same member id (the MBI) posts under Railroad Medicare and the policy
+  is left alone (`src/Post/RailroadMedicare.php`). A different member id starts a new
+  policy as usual.
 - **BCBSVT prior approval:** a charge whose code is on BCBSVT's prior approval list for
   outpatient imaging (CT, CTA, MRI, MRA, PET, SPECT, cardiac blood pool and gamma imaging;
   the list is in `src/Post/BcbsvtPriorApproval.php`, the same as the practice's check of its
