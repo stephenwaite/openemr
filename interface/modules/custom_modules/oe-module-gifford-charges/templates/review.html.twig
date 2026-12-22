@@ -202,9 +202,12 @@
                     </form>
                 </td>
             </tr>
-            {% if line.report %}
+            {% if line.report or line.details %}
             <tr>
-                <td colspan="10" class="border-top-0 pt-0">{{ include('@gifford/report.html.twig', {report: line.report}, with_context = false) }}</td>
+                <td colspan="10" class="border-top-0 pt-0">
+                    {{ include('@gifford/report.html.twig', {report: line.report}, with_context = false) }}
+                    {{ include('@gifford/details.html.twig', {details: line.details}, with_context = false) }}
+                </td>
             </tr>
             {% endif %}
         {% endfor %}

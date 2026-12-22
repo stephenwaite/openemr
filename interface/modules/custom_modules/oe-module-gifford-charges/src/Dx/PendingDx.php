@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Dx;
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\GiffordDetails;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReportView;
 
 final readonly class PendingDx
@@ -45,6 +46,7 @@ final readonly class PendingDx
         public ?ReportView $report,
         public array $sameDay = [],
         public array $codes = [],
+        public ?GiffordDetails $details = null,
     ) {
     }
 

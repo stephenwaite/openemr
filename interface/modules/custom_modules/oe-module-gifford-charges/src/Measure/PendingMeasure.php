@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Measure;
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\GiffordDetails;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReportView;
 
 final readonly class PendingMeasure
@@ -42,6 +43,7 @@ final readonly class PendingMeasure
         public array $otherProblems,
         public ?ReportView $report = null,
         public array $suggestions = [],
+        public ?GiffordDetails $details = null,
     ) {
     }
 }

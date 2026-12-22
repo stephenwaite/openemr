@@ -27,9 +27,11 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\UnmappedPayer;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\ChargeBatchRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\StagedLine;
 use Composer\Autoload\ClassLoader;
+use OpenEMR\BC\ServiceContainer;
 use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\Services\Utils\SQLUpgradeService;
 use PHPUnit\Framework\TestCase;
+use Twig\Loader\FilesystemLoader;
 
 class ReviewRepositoryTest extends TestCase
 {
@@ -81,6 +83,33 @@ class ReviewRepositoryTest extends TestCase
         QueryUtils::sqlStatementThrowException('DELETE FROM `gifford_payer_map` WHERE `mnemonic` LIKE ?', ['%' . $this->token]);
         QueryUtils::sqlStatementThrowException('DELETE FROM `insurance_companies` WHERE `id` = ?', [$this->companyId]);
         parent::tearDown();
+    }
+
+    public function testAHeldLineShowsWhatGiffordSentOnTheReviewPage(): void
+    {
+        [$lineId] = $this->stageHeld([
+            [$this->row('NEW' . $this->token, 'A1' . $this->token), ['payer NEW' . $this->token . ' (NEW PLAN) is not mapped to an insurance company']],
+        ]);
+        $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
+        $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => $l->id === $lineId));
+        $this->assertCount(1, $held);
+        $details = $held[0]->details;
+        $this->assertNotNull($details);
+        $this->assertSame('NEW PLAN (NEW' . $this->token . ')', $details->sections['Insurance 1']['Payer'] ?? null);
+
+        // The panel as the pages include it, and the three pages compile with it.
+        $twig = ServiceContainer::getTwig();
+        $loader = $twig->getLoader();
+        $this->assertInstanceOf(FilesystemLoader::class, $loader);
+        $loader->addPath(__DIR__ . '/../../../../../interface/modules/custom_modules/oe-module-gifford-charges/templates', 'gifford');
+        $html = $twig->render('@gifford/details.html.twig', ['details' => $details]);
+        $this->assertStringContainsString('Details from Gifford', $html);
+        $this->assertStringContainsString('NEW PLAN (NEW' . $this->token . ')', $html);
+        $this->assertStringContainsString('03/25/1964', $html);
+        $this->assertSame('', trim($twig->render('@gifford/details.html.twig', ['details' => null])));
+        foreach (['review', 'measures', 'dx'] as $page) {
+            $twig->load("@gifford/$page.html.twig");
+        }
     }
 
     public function testListsUnmappedPayersAndHeldLinesAndActsOnThem(): void

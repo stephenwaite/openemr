@@ -90,9 +90,12 @@
                     </form>
                 </td>
             </tr>
-            {% if item.report %}
+            {% if item.report or item.details %}
             <tr>
-                <td colspan="11" class="border-top-0 pt-0">{{ include('@gifford/report.html.twig', {report: item.report}, with_context = false) }}</td>
+                <td colspan="11" class="border-top-0 pt-0">
+                    {{ include('@gifford/report.html.twig', {report: item.report}, with_context = false) }}
+                    {{ include('@gifford/details.html.twig', {details: item.details}, with_context = false) }}
+                </td>
             </tr>
             {% endif %}
         {% endfor %}
