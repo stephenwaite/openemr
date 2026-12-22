@@ -13,6 +13,8 @@ node_modules
 # the oe-module-installer-plugin during `composer install`. Never commit the
 # installed copy.
 /interface/modules/custom_modules/oe-module-claimrev-connect/*
+# oe-module-logicoy-erx (logicoy/oe-module-logicoy-erx, Sunflower's eRx) likewise.
+/interface/modules/custom_modules/oe-module-logicoy-erx/
 /public/assets/*
 /public/themes/*
 !/public/assets/modified
