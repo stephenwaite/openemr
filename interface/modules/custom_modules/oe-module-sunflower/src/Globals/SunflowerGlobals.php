@@ -25,6 +25,7 @@ final class SunflowerGlobals
     public const ELIG_RECEIVER_NAME = 'sunflower_elig_receiver_name';
     public const ERA_SECONDARY_WRITEOFF_PAYER_IDS = 'sunflower_era_secondary_writeoff_payer_ids';
     public const ERA_CONTRACTUAL_CO_BY_PROCEDURE = 'sunflower_era_contractual_co_by_procedure';
+    public const ADJUSTMENT_MEMO_USES_TITLE = 'sunflower_adjustment_memo_uses_title';
 
     public function register(GlobalsInitializedEvent $event): void
     {
@@ -55,6 +56,12 @@ final class SunflowerGlobals
             GlobalSetting::DATA_TYPE_TEXT,
             '',
             xl('reason:procedure pairs (comma separated), e.g. 97:92015. A CO adjustment with that reason on that procedure is a contractual write-off, so a zero-paid line posts instead of being flagged.')
+        ));
+        $service->appendToSection($section, self::ADJUSTMENT_MEMO_USES_TITLE, new GlobalSetting(
+            xl('Payments: Adjustment Memo Shows Reason Title'),
+            GlobalSetting::DATA_TYPE_BOOL,
+            '0',
+            xl('When posting by hand on an invoice, store the adjustment reason\'s title in the memo instead of its ID, for sites whose Adjustment Reasons list uses codes as IDs. Earlier postings keep what they stored.')
         ));
     }
 }
