@@ -62,6 +62,7 @@ final readonly class HeldLine
         public bool $cciPair = false,
         public bool $lifetime = false,
         public bool $supplementFirst = false,
+        public ?GiffordDetails $details = null,
     ) {
     }
 }

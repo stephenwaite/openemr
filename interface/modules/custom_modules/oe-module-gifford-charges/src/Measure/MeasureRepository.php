@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Measure;
 
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\GiffordDetails;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReportView;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\LineStatus;
 use OpenEMR\Common\Database\QueryUtils;
@@ -207,6 +208,7 @@ final readonly class MeasureRepository
                 $problems,
                 ReportView::fromRaw($raw),
                 self::suggestions($row['suggested_json'] ?? null),
+                GiffordDetails::fromRaw($raw),
             );
         }
 

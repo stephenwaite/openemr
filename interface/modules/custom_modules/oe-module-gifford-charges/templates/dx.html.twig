@@ -58,6 +58,7 @@
                     {% else %}
                         <div class="text-danger small">{{ 'The file sent no report for this line.'|xlt }}</div>
                     {% endif %}
+                    {{ include('@gifford/details.html.twig', {details: item.details}, with_context = false) }}
                 </div>
                 <div class="col-lg-5">
                     <div class="small font-weight-bold">{{ 'Suggested from the report'|xlt }}</div>

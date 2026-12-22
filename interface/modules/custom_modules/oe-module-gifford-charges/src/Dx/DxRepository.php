@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges\Dx;
 
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\GiffordValues;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\GiffordDetails;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReportView;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\LineStatus;
 use OpenEMR\Common\Database\QueryUtils;
@@ -482,6 +483,7 @@ final readonly class DxRepository
                 ReportView::fromRaw($raw),
                 self::others($sameDay[self::dayKey(self::text($first['mrn'] ?? null), self::text($first['date_of_service'] ?? null))] ?? [], self::text($first['accession'] ?? null)),
                 $b['codes'],
+                GiffordDetails::fromRaw($b['raw']),
             );
         }
 
