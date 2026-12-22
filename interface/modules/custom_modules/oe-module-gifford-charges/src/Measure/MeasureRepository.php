@@ -209,10 +209,40 @@ final readonly class MeasureRepository
                 ReportView::fromRaw($raw),
                 self::suggestions($row['suggested_json'] ?? null),
                 GiffordDetails::fromRaw($raw),
+                trim($raw['prov_rend_npi'] ?? ''),
             );
         }
 
         return $pending;
+    }
+
+    /**
+     * The email of the site's reading provider with this NPI (an active, authorized user, as
+     * posting finds the rendering provider); '' when there is none or it has no email.
+     */
+    public function readerEmail(string $npi): string
+    {
+        if (trim($npi) === '') {
+            return '';
+        }
+        $email = QueryUtils::fetchSingleValue(
+            'SELECT `email` FROM `users` WHERE `npi` = ? AND `active` = 1 AND `authorized` = 1 ORDER BY `id` LIMIT 1',
+            'email',
+            [trim($npi)]
+        );
+
+        return is_string($email) ? trim($email) : '';
+    }
+
+    /** A user's name as "First Last", to sign an addendum request with; '' when unknown. */
+    public function userName(int $userId): string
+    {
+        $row = QueryUtils::querySingleRow('SELECT `fname`, `lname` FROM `users` WHERE `id` = ?', [$userId]);
+        if (!is_array($row)) {
+            return '';
+        }
+
+        return trim(self::text($row['fname'] ?? null) . ' ' . self::text($row['lname'] ?? null));
     }
 
     public function pendingCount(): int

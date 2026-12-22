@@ -21,6 +21,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\DxRule;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\ExamLists;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Dx\PendingDx;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\AddendumRequest;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\Measure;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\MeasureRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\MeasureSuggestion;
@@ -45,6 +46,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\ReviewRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\ChargeBatchRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Stage\StagedLine;
 use Composer\Autoload\ClassLoader;
+use OpenEMR\BC\ServiceContainer;
 use OpenEMR\Billing\X125010837P;
 use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\Core\OEGlobalsBag;
@@ -52,6 +54,7 @@ use OpenEMR\Events\Billing\Claim837PRulesEvent;
 use OpenEMR\Services\Utils\SQLUpgradeService;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
+use Twig\Loader\FilesystemLoader;
 
 class ChargePosterTest extends TestCase
 {
@@ -2103,6 +2106,39 @@ class ChargePosterTest extends TestCase
             $rows[0]->line('107816', '')
         );
         $this->assertSame([], array_filter($repository->acrRows(new \DateTimeImmutable('2026-08-21'), new \DateTimeImmutable('2026-08-31')), fn ($r): bool => $r->patientId === $this->mrn));
+    }
+
+    public function testAHeldMeasureOffersAnAddendumRequestToTheReadersEmail(): void
+    {
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 2 WHERE `id` = ?', [$this->companyId]);
+        $this->price('74177', '26', '90.00');
+        [$lineId] = $this->stage([$this->row(['chg_cpt' => '74177'])]);
+        $this->post();
+        $this->assertSame('held', $this->line($lineId)['status']);
+
+        $repository = new MeasureRepository();
+        $pending = array_values(array_filter($repository->pending(), static fn ($p): bool => $p->lineId === $lineId));
+        $this->assertCount(1, $pending);
+        $this->assertSame($this->renderingNpi, $pending[0]->readerNpi);
+        $this->assertSame('', $repository->readerEmail($this->renderingNpi), 'no email on the user yet');
+
+        QueryUtils::sqlStatementThrowException("UPDATE `users` SET `email` = 'ray@example.org' WHERE `id` = ?", [$this->providerId]);
+        $this->assertSame('ray@example.org', $repository->readerEmail($this->renderingNpi));
+        $this->assertSame('', $repository->readerEmail(''));
+        $this->assertSame('Ray Reader', $repository->userName($this->providerId));
+
+        $request = AddendumRequest::for($pending[0], $repository->readerEmail($this->renderingNpi), 'Cody Coder', new \DateTimeImmutable('2026-09-01'));
+        $this->assertSame('ray@example.org', $request->to);
+        $this->assertSame('Addendum request: accession A' . $this->token . ', DOS 08/20/2026', $request->subject);
+        $this->assertStringContainsString(AddendumRequest::ask(Measure::M405), $request->body);
+        $this->assertStringNotContainsString('Testpatient', $request->body, 'no patient name');
+
+        // The measures page compiles with it.
+        $twig = ServiceContainer::getTwig();
+        $loader = $twig->getLoader();
+        $this->assertInstanceOf(FilesystemLoader::class, $loader);
+        $loader->addPath(__DIR__ . '/../../../../../interface/modules/custom_modules/oe-module-gifford-charges/templates', 'gifford');
+        $twig->load('@gifford/measures.html.twig');
     }
 
     public function testASureNoFindingAnswersTheMeasureAndAFindingWaitsForTheCoder(): void

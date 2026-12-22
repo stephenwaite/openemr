@@ -18,6 +18,7 @@ require_once __DIR__ . '/../../../../globals.php';
 
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Globals\GiffordGlobals;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\AcrRow;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\AddendumRequest;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\Measure;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Measure\MeasureRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
@@ -115,9 +116,20 @@ foreach (Measure::cases() as $measure) {
         'options' => array_map(static fn ($o): array => ['value' => $o->value, 'label' => $o->label], $measure->options()),
     ];
 }
+$pending = $measures->pending();
+// A filled-in addendum request per measure, for the coder to copy into an email.
+$sender = $measures->userName($userId);
+$requests = [];
+$emails = [];
+foreach ($pending as $item) {
+    $emails[$item->readerNpi] ??= $measures->readerEmail($item->readerNpi);
+    $requests[$item->id] = AddendumRequest::for($item, $emails[$item->readerNpi], $sender, $clock->now());
+}
 echo $twig->render('@gifford/measures.html.twig', [
     'messages' => $messages,
-    'pending' => $measures->pending(),
+    'pending' => $pending,
+    'requests' => $requests,
+    'lateDays' => AddendumRequest::LATE_DAYS,
     'pendingCount' => $measures->pendingCount(),
     'tally' => $measures->tally(),
     'measureOptions' => $options,
