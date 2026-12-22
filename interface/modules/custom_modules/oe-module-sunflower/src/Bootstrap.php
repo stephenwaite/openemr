@@ -16,11 +16,14 @@ namespace Cmsvt\OpenEMR\Modules\Sunflower;
 
 use Cmsvt\OpenEMR\Modules\Sunflower\Billing\AdjustmentMemoReason;
 use Cmsvt\OpenEMR\Modules\Sunflower\Billing\EraAdjustmentPolicy;
+use Cmsvt\OpenEMR\Modules\Sunflower\Billing\PayerRouting;
 use Cmsvt\OpenEMR\Modules\Sunflower\Eligibility\EligibilityProviderOverride;
 use Cmsvt\OpenEMR\Modules\Sunflower\Globals\SunflowerGlobals;
 use Cmsvt\OpenEMR\Modules\Sunflower\Statements\StatementLetterhead;
 use Cmsvt\OpenEMR\Modules\Sunflower\Statements\StatementLog;
+use DateTimeImmutable;
 use OpenEMR\Core\OEGlobalsBag;
+use OpenEMR\Events\Billing\BillingManagerPayerWarningsEvent;
 use OpenEMR\Events\Billing\EligibilityRequestFilterEvent;
 use OpenEMR\Events\Billing\EraAdjustmentPolicyEvent;
 use OpenEMR\Events\Billing\InvoiceAdjustmentReasonEvent;
@@ -62,6 +65,10 @@ final readonly class Bootstrap
         $this->eventDispatcher->addListener(
             TextStatementPdfEvent::EVENT_NAME,
             (new StatementLetterhead($this->globals))->apply(...)
+        );
+        $this->eventDispatcher->addListener(
+            BillingManagerPayerWarningsEvent::EVENT_NAME,
+            (new PayerRouting($this->globals, new DateTimeImmutable('today')))->apply(...)
         );
     }
 }

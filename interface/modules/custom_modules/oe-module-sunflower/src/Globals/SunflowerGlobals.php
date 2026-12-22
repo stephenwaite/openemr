@@ -27,6 +27,14 @@ final class SunflowerGlobals
     public const ERA_CONTRACTUAL_CO_BY_PROCEDURE = 'sunflower_era_contractual_co_by_procedure';
     public const ADJUSTMENT_MEMO_USES_TITLE = 'sunflower_adjustment_memo_uses_title';
     public const STATEMENT_LETTERHEAD = 'sunflower_statement_letterhead';
+    public const ROUTING_START_DATE = 'sunflower_routing_start_date';
+    public const ROUTING_MEDICAL_INSURANCE_IDS = 'sunflower_routing_medical_insurance_ids';
+    public const ROUTING_VISION_INSURANCE_IDS = 'sunflower_routing_vision_insurance_ids';
+    public const ROUTING_OPHTHALMOLOGIST_IDS = 'sunflower_routing_ophthalmologist_ids';
+    public const ROUTING_OPTOMETRIST_IDS = 'sunflower_routing_optometrist_ids';
+    public const ROUTING_ROUTINE_PROCEDURE_CODES = 'sunflower_routing_routine_procedure_codes';
+    public const ROUTING_ROUTINE_DIAGNOSIS_CODES = 'sunflower_routing_routine_diagnosis_codes';
+    public const ROUTING_MEDICAL_LEAVE_OFF_CODES = 'sunflower_routing_medical_leave_off_codes';
 
     public function register(GlobalsInitializedEvent $event): void
     {
@@ -69,6 +77,54 @@ final class SunflowerGlobals
             GlobalSetting::DATA_TYPE_BOOL,
             '0',
             xl('Make text statements (Statement Appearance: Plain Text) with the site\'s create_cms_statement() layout and print them over the PNG named in Statement Logo.')
+        ));
+        $service->appendToSection($section, self::ROUTING_START_DATE, new GlobalSetting(
+            xl('Payer Routing: Start Date'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('Claims sent on or after this date (YYYY-MM-DD) are checked against the routing below, whatever the date of service. Blank turns the checks off.')
+        ));
+        $service->appendToSection($section, self::ROUTING_MEDICAL_INSURANCE_IDS, new GlobalSetting(
+            xl('Payer Routing: Medical Plan Insurance Companies'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('Insurance company IDs (comma separated) of the plan that takes medical eye care by the ophthalmologists (Sunflower Health Plan).')
+        ));
+        $service->appendToSection($section, self::ROUTING_VISION_INSURANCE_IDS, new GlobalSetting(
+            xl('Payer Routing: Vision Plan Insurance Companies'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('Insurance company IDs (comma separated) of the plan that takes routine vision and all optometry (Centene Vision).')
+        ));
+        $service->appendToSection($section, self::ROUTING_OPHTHALMOLOGIST_IDS, new GlobalSetting(
+            xl('Payer Routing: Ophthalmologists'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('User IDs (comma separated) of the ophthalmologists: medical eye care to the medical plan, routine vision to the vision plan.')
+        ));
+        $service->appendToSection($section, self::ROUTING_OPTOMETRIST_IDS, new GlobalSetting(
+            xl('Payer Routing: Optometrists'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('User IDs (comma separated) of the optometrists: every claim to the vision plan.')
+        ));
+        $service->appendToSection($section, self::ROUTING_ROUTINE_PROCEDURE_CODES, new GlobalSetting(
+            xl('Payer Routing: Routine Procedure Codes'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('CPT/HCPCS codes (comma separated; a trailing * matches a prefix) of a routine vision visit.')
+        ));
+        $service->appendToSection($section, self::ROUTING_ROUTINE_DIAGNOSIS_CODES, new GlobalSetting(
+            xl('Payer Routing: Routine Diagnosis Codes'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('ICD-10 codes (comma separated; a trailing * matches a prefix) of a routine vision visit. A visit is routine when all its procedures and all its diagnoses are on these lists.')
+        ));
+        $service->appendToSection($section, self::ROUTING_MEDICAL_LEAVE_OFF_CODES, new GlobalSetting(
+            xl('Payer Routing: Codes to Leave Off Medical Claims'),
+            GlobalSetting::DATA_TYPE_TEXT,
+            '',
+            xl('Codes (comma separated) to warn about on a medical eye care claim to the medical plan, such as 92015.')
         ));
     }
 }

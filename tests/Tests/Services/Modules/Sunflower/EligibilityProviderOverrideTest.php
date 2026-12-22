@@ -73,7 +73,7 @@ class EligibilityProviderOverrideTest extends TestCase
 
     public function testABlankReceiverNameKeepsTheFacilityName(): void
     {
-        $row = $this->apply([SunflowerGlobals::ELIG_PROVIDER_ID => $this->providerId]);
+        $row = $this->apply([SunflowerGlobals::ELIG_PROVIDER_ID => $this->providerId, SunflowerGlobals::ELIG_RECEIVER_NAME => '']);
 
         $this->assertSame($this->providerId, $row['providerID']);
         $this->assertSame('Main Street Clinic', $row['facility_name']);
@@ -81,7 +81,7 @@ class EligibilityProviderOverrideTest extends TestCase
 
     public function testNoProviderSetLeavesTheRowAlone(): void
     {
-        $this->assertSame($this->originalRow(), $this->apply([SunflowerGlobals::ELIG_RECEIVER_NAME => 'IGNORED']));
+        $this->assertSame($this->originalRow(), $this->apply([SunflowerGlobals::ELIG_PROVIDER_ID => 0, SunflowerGlobals::ELIG_RECEIVER_NAME => 'IGNORED']));
     }
 
     public function testAProviderWithoutAnNpiLeavesTheRowForEdi270ToReport(): void
