@@ -101,6 +101,10 @@ use Psr\Clock\ClockInterface;
  * the visit's diagnoses Gifford sent; it is held until they are settled on Fees > Gifford
  * Diagnoses, and a line Gifford sent with no diagnosis is no longer a problem.
  *
+ * A policy Gifford sends as Medicare posts under Railroad Medicare when that is the patient's
+ * policy of its rank on file with the same member id (RailroadMedicare): Gifford registers
+ * railroad retirees as plain Medicare, and the policy a person corrected stays.
+ *
  * The patient's address, phone, email, guarantor and employer follow the file whose date of
  * service is the newest posted for them (PatientDetailsWriter).
  */
@@ -302,6 +306,13 @@ final readonly class ChargePoster
                 if ($companyId === null) {
                     $visitProblems[] = VaCommunityCare::problem($policy->payerMnemonic, $policy->payerName);
                     continue;
+                }
+            }
+            // Medicare for a patient a person moved to Railroad Medicare: it stays (RailroadMedicare).
+            if ($pid !== null && $this->site->isMedicare($companyId)) {
+                $onFile = $this->site->policyInForce($pid, $policy->rank, $dateOfService);
+                if ($onFile !== null && $onFile['provider'] !== $companyId && RailroadMedicare::keeps($this->site->payerId($onFile['provider']), $onFile['member'], $policy->memberId)) {
+                    $companyId = $onFile['provider'];
                 }
             }
             if (!$crossover && !$this->site->companyHasAddress($companyId)) {

@@ -34,6 +34,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\MergeSkip;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PostResult;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PostSettings;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\RailroadMedicare;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SameDayMerge;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SameDayMerger;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\SiteWriter;
@@ -1979,6 +1980,37 @@ class ChargePosterTest extends TestCase
         $this->assertSame([], QueryUtils::fetchRecords("SELECT 1 FROM `contact` WHERE `foreign_table_name` = 'patient_data' AND `foreign_id` = ?", [$pid]));
     }
 
+    public function testAPatientMovedToRailroadMedicareKeepsItWhileGiffordSendsMedicare(): void
+    {
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 2 WHERE `id` = ?', [$this->companyId]);
+        $railroad = $this->otherPayer(RailroadMedicare::PAYER_ID);
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 2 WHERE `id` = ?', [$railroad]);
+        [$first] = $this->stage([$this->row()]);
+        $this->post();
+        $pid = $this->line($first)['pid'];
+
+        // Medicare denied it as the RRB's: a person moves the policy to Railroad Medicare.
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_data` SET `provider` = ? WHERE `pid` = ? AND `type` = \'primary\'', [$railroad, $pid]);
+
+        // Gifford sends the next visit as Medicare, same member id: it stays Railroad Medicare.
+        [$next] = $this->stage([$this->laterVisit('H', '09/10/2026')]);
+        $this->assertSame(1, $this->post()->posted);
+        $policies = static fn (): array => array_map(
+            static fn (array $p): array => array_values(array_map(static fn (mixed $v): ?string => $v === null ? null : self::text($v), $p)),
+            QueryUtils::fetchRecords('SELECT `provider`, `policy_number`, `date`, `date_end` FROM `insurance_data` WHERE `pid` = ? ORDER BY `date`', [$pid])
+        );
+        $this->assertSame([[(string) $railroad, '38097', '2026-08-20', null]], $policies(), 'the policy a person corrected is left alone');
+        $this->assertSame('posted', $this->line($next)['status']);
+
+        // A different member id is a new policy: Medicare, as Gifford sent it.
+        $this->stage([$this->laterVisit('I', '10/01/2026', ['ins1_member_id' => 'NEWMBI'])]);
+        $this->assertSame(1, $this->post()->posted);
+        $this->assertSame(
+            [[(string) $railroad, '38097', '2026-08-20', '2026-09-30'], [(string) $this->companyId, 'NEWMBI', '2026-10-01', null]],
+            $policies()
+        );
+    }
+
     public function testANewPayerStartsANewPolicyAndEndsTheOldOne(): void
     {
         [$first] = $this->stage([$this->row()]);
@@ -2713,6 +2745,22 @@ class ChargePosterTest extends TestCase
             dx: $dx,
             holdCodes: HoldCodes::fromSetting($holdCodes),
         );
+    }
+
+    /**
+     * The test patient's row for another visit, on its own day and accession.
+     *
+     * @param array<string, string> $more
+     * @return array<string, string>
+     */
+    private function laterVisit(string $letter, string $day, array $more = []): array
+    {
+        return $this->row([
+            'encounter_num' => "GH-$letter" . $this->token,
+            'chg_dos' => $day,
+            'enc_admit_date' => $day,
+            'chg_accession' => $letter . $this->token,
+        ] + $more);
     }
 
     /** The line waits with a "visit held:" problem for the $held other lines of its visit. */
