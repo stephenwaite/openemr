@@ -26,6 +26,7 @@ final class SunflowerGlobals
     public const ERA_SECONDARY_WRITEOFF_PAYER_IDS = 'sunflower_era_secondary_writeoff_payer_ids';
     public const ERA_CONTRACTUAL_CO_BY_PROCEDURE = 'sunflower_era_contractual_co_by_procedure';
     public const ADJUSTMENT_MEMO_USES_TITLE = 'sunflower_adjustment_memo_uses_title';
+    public const STATEMENT_LETTERHEAD = 'sunflower_statement_letterhead';
 
     public function register(GlobalsInitializedEvent $event): void
     {
@@ -62,6 +63,12 @@ final class SunflowerGlobals
             GlobalSetting::DATA_TYPE_BOOL,
             '0',
             xl('When posting by hand on an invoice, store the adjustment reason\'s title in the memo instead of its ID, for sites whose Adjustment Reasons list uses codes as IDs. Earlier postings keep what they stored.')
+        ));
+        $service->appendToSection($section, self::STATEMENT_LETTERHEAD, new GlobalSetting(
+            xl('Statements: Print on Letterhead'),
+            GlobalSetting::DATA_TYPE_BOOL,
+            '0',
+            xl('Make text statements (Statement Appearance: Plain Text) with the site\'s create_cms_statement() layout and print them over the PNG named in Statement Logo.')
         ));
     }
 }

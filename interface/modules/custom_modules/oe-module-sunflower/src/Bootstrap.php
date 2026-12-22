@@ -18,10 +18,14 @@ use Cmsvt\OpenEMR\Modules\Sunflower\Billing\AdjustmentMemoReason;
 use Cmsvt\OpenEMR\Modules\Sunflower\Billing\EraAdjustmentPolicy;
 use Cmsvt\OpenEMR\Modules\Sunflower\Eligibility\EligibilityProviderOverride;
 use Cmsvt\OpenEMR\Modules\Sunflower\Globals\SunflowerGlobals;
+use Cmsvt\OpenEMR\Modules\Sunflower\Statements\StatementLetterhead;
+use Cmsvt\OpenEMR\Modules\Sunflower\Statements\StatementLog;
 use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Events\Billing\EligibilityRequestFilterEvent;
 use OpenEMR\Events\Billing\EraAdjustmentPolicyEvent;
 use OpenEMR\Events\Billing\InvoiceAdjustmentReasonEvent;
+use OpenEMR\Events\Billing\PatientStatementSentEvent;
+use OpenEMR\Events\Billing\TextStatementPdfEvent;
 use OpenEMR\Events\Globals\GlobalsInitializedEvent;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
@@ -50,6 +54,14 @@ final readonly class Bootstrap
         $this->eventDispatcher->addListener(
             InvoiceAdjustmentReasonEvent::EVENT_NAME,
             (new AdjustmentMemoReason($this->globals))->apply(...)
+        );
+        $this->eventDispatcher->addListener(
+            PatientStatementSentEvent::EVENT_NAME,
+            (new StatementLog())->record(...)
+        );
+        $this->eventDispatcher->addListener(
+            TextStatementPdfEvent::EVENT_NAME,
+            (new StatementLetterhead($this->globals))->apply(...)
         );
     }
 }
