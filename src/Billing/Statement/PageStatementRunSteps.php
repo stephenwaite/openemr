@@ -17,7 +17,9 @@ namespace OpenEMR\Billing\Statement;
 
 use Mpdf\Mpdf;
 use OpenEMR\Common\Database\QueryUtils;
+use OpenEMR\Events\Billing\PatientStatementSentEvent;
 use OpenEMR\Pdf\Config_Mpdf;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final readonly class PageStatementRunSteps implements StatementRunSteps
 {
@@ -25,6 +27,8 @@ final readonly class PageStatementRunSteps implements StatementRunSteps
      * @param \Closure(array<string, mixed>): string $buildStatement make_statement() from the site's statement.inc.php
      * @param bool $htmlStatements statement_appearance is 1: documents are saved as PDFs made from the HTML
      * @param string $today Y-m-d
+     * @param ?EventDispatcherInterface $eventDispatcher gets a PatientStatementSentEvent per statement sent
+     * @param int $userId the user running the statements
      */
     public function __construct(
         private \Closure $buildStatement,
@@ -33,6 +37,8 @@ final readonly class PageStatementRunSteps implements StatementRunSteps
         private bool $htmlStatements,
         private bool $rightToLeft,
         private string $today,
+        private ?EventDispatcherInterface $eventDispatcher = null,
+        private int $userId = 0,
     ) {
     }
 
@@ -51,7 +57,7 @@ final readonly class PageStatementRunSteps implements StatementRunSteps
         return ($this->buildStatement)($stmt);
     }
 
-    public function saveDocument(int $pid, string $statement): void
+    public function saveDocument(int $pid, string $statement): ?int
     {
         $category = QueryUtils::querySingleRow('SELECT id FROM categories WHERE name = ?', ['Invoices']);
         $categoryId = is_array($category) && is_numeric($category['id'] ?? null) ? (int) $category['id'] : 0;
@@ -65,13 +71,17 @@ final readonly class PageStatementRunSteps implements StatementRunSteps
             $pdfContent = $pdf->Output('', 'S');
             $statement = is_string($pdfContent) ? $pdfContent : '';
         }
-        (new \Document())->createDocument(
+        $document = new \Document();
+        $document->createDocument(
             (string) $pid,
             $categoryId,
             'Invoice-' . date('Y-m-d-H:i:s') . ($this->htmlStatements ? '.pdf' : '.txt'),
             $this->htmlStatements ? 'pdf' : 'text/plain',
             $statement
         );
+        // createDocument() returns '' on success and an error message otherwise; the id is the real signal.
+        $documentId = $document->get_id();
+        return is_numeric($documentId) ? (int) $documentId : null;
     }
 
     public function email(int $pid, string $statement): void
@@ -92,5 +102,13 @@ final readonly class PageStatementRunSteps implements StatementRunSteps
     public function recordStatementRun(array $encounterIds): void
     {
         StatementInvoices::recordStatementRun($encounterIds, $this->today);
+    }
+
+    public function statementSent(int $pid, array $encounters, StatementDelivery $delivery, float $amountDue, ?int $documentId): void
+    {
+        $this->eventDispatcher?->dispatch(
+            new PatientStatementSentEvent($pid, $encounters, $delivery, $this->today, $amountDue, $documentId, $this->userId),
+            PatientStatementSentEvent::EVENT_NAME
+        );
     }
 }

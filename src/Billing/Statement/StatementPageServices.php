@@ -97,8 +97,26 @@ final readonly class StatementPageServices
         $email = new StatementEmail($logger, $session, $globals->getString('patient_reminder_sender_email'));
         $htmlStatements = $globals->getString('statement_appearance') === '1';
         $rightToLeft = $session->get('language_direction') === 'rtl';
-        $steps = new PageStatementRunSteps($buildStatement, $email, $portal, $htmlStatements, $rightToLeft, $today);
-        $output = new StatementFileOutput($pdfFile, $globals->getString('temporary_files_dir'), $htmlStatements, $rightToLeft, $printCommand, $logger);
+        $userId = $session->get('authUserID');
+        $steps = new PageStatementRunSteps(
+            $buildStatement,
+            $email,
+            $portal,
+            $htmlStatements,
+            $rightToLeft,
+            $today,
+            $globals->getKernel()->getEventDispatcher(),
+            is_numeric($userId) ? (int) $userId : 0,
+        );
+        $output = new StatementFileOutput(
+            $pdfFile,
+            $globals->getString('temporary_files_dir'),
+            $htmlStatements,
+            $rightToLeft,
+            $printCommand,
+            $logger,
+            $globals->getKernel()->getEventDispatcher(),
+        );
         return new self(
             $portal,
             $email,

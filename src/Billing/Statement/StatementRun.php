@@ -69,6 +69,8 @@ final readonly class StatementRun
             );
             $patient = is_string($stmt['patient'] ?? null) ? $stmt['patient'] : '';
             $toRecord = $recordRun ? $encounterIds : [];
+            $encounters = array_map(static fn(array $invoice): int => self::int($invoice, 'encounter'), $patientInvoices);
+            $amountDue = is_numeric($stmt['amount'] ?? null) ? (float) $stmt['amount'] : 0.0;
 
             if ($delivery === StatementDelivery::Portal) {
                 if (!$this->steps->isPortalAuthorized($pid)) {
@@ -82,11 +84,11 @@ final readonly class StatementRun
                 // Count the invoices as statemented only once the portal has the statement.
                 if ($toRecord !== []) {
                     $this->steps->recordStatementRun($toRecord);
+                    $this->steps->statementSent($pid, $encounters, $delivery, $amountDue, null);
                 }
                 continue;
             }
 
-            $amountDue = is_numeric($stmt['amount'] ?? null) ? (float) $stmt['amount'] : 0.0;
             if ($skipNothingDue && $amountDue <= 0) {
                 // Nothing is due once the credits are netted, so no statement goes
                 // out and the invoices aren't counted as statemented.
@@ -123,7 +125,10 @@ final readonly class StatementRun
             }
             $output .= $statement;
             $written++;
-            $this->steps->saveDocument($pid, $statement);
+            $documentId = $this->steps->saveDocument($pid, $statement);
+            if ($toRecord !== []) {
+                $this->steps->statementSent($pid, $encounters, $delivery, $amountDue, $documentId);
+            }
         }
 
         return $this->result($output, $written, $skipped, $belowMinimum, $emailFailures, null, $invoices);

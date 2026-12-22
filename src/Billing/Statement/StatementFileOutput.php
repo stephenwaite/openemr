@@ -15,10 +15,12 @@ declare(strict_types=1);
 namespace OpenEMR\Billing\Statement;
 
 use Mpdf\Mpdf;
+use OpenEMR\Events\Billing\TextStatementPdfEvent;
 use OpenEMR\Pdf\Config_Mpdf;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Process\Exception\ExceptionInterface as ProcessException;
 use Symfony\Component\Process\Process;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 final readonly class StatementFileOutput implements StatementOutput
 {
@@ -28,6 +30,7 @@ final readonly class StatementFileOutput implements StatementOutput
      * @param bool $htmlStatements statement_appearance is 1: the batch is HTML, made into a PDF with mPDF;
      *     otherwise it's fixed-width text, made into one with Cezpdf
      * @param string $printCommand OPENEMR_PRINT_COMMAND from the site's config.php
+     * @param ?EventDispatcherInterface $eventDispatcher gets a TextStatementPdfEvent before a text batch is made a PDF
      */
     public function __construct(
         private string $pdfFile,
@@ -36,6 +39,7 @@ final readonly class StatementFileOutput implements StatementOutput
         private bool $rightToLeft,
         private string $printCommand,
         private LoggerInterface $logger,
+        private ?EventDispatcherInterface $eventDispatcher = null,
     ) {
     }
 
@@ -60,9 +64,19 @@ final readonly class StatementFileOutput implements StatementOutput
             $pdf->WriteHTML($batch);
             $pdf->Output($pdfFile, 'F');
         } else {
-            file_put_contents($pdfFile, self::textPdf($batch));
+            file_put_contents($pdfFile, $this->textBatchPdf($batch));
         }
         self::send($pdfFile);
+    }
+
+    /**
+     * A text batch as a PDF: a listener's layout (TextStatementPdfEvent), or Courier on plain pages.
+     */
+    public function textBatchPdf(string $batch): string
+    {
+        $event = new TextStatementPdfEvent($batch);
+        $this->eventDispatcher?->dispatch($event, TextStatementPdfEvent::EVENT_NAME);
+        return $event->getPdf() ?? self::textPdf($batch);
     }
 
     /**

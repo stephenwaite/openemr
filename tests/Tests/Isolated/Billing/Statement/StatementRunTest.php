@@ -61,6 +61,11 @@ class StatementRunTest extends TestCase
         $this->assertSame('statement 1|statement 2|', $result->output);
         $this->assertSame([[1, 'statement 1|'], [2, 'statement 2|']], $this->steps->saved);
         $this->assertSame([[11, 12], [21]], $this->steps->recorded);
+        // One statement sent per patient, with its own invoices' encounters (not the credit's) and its saved copy.
+        $this->assertSame(
+            [[1, [101, 102], StatementDelivery::Print, 37.5, 501], [2, [201], StatementDelivery::Print, 50.0, 502]],
+            $this->steps->sent
+        );
     }
 
     public function testDuePtSkipsAPatientTheCreditsLeaveNothingDue(): void
@@ -98,6 +103,7 @@ class StatementRunTest extends TestCase
         $this->assertSame(1, $result->statementsWritten);
         $this->assertSame([], $this->steps->recorded);
         $this->assertSame([[1, 'statement 1|']], $this->steps->saved);
+        $this->assertSame([], $this->steps->sent, 'a preview is not a statement sent');
     }
 
     public function testAStatementThePrintRulesLeaveEmptyIsNotSentRecordedOrSaved(): void
@@ -138,6 +144,7 @@ class StatementRunTest extends TestCase
         $this->assertSame('statement 2|', $result->output);
         $this->assertSame([[2, 'statement 2|']], $this->steps->saved);
         $this->assertSame([[21]], $this->steps->recorded);
+        $this->assertSame([[2, [201], StatementDelivery::Email, 50.0, 502]], $this->steps->sent);
     }
 
     public function testAnEmptyStatementIsNotEmailed(): void
@@ -178,6 +185,10 @@ class StatementRunTest extends TestCase
         $this->assertSame([[1, 2, 'statement 1|', '1-101'], [2, 1, 'statement 2|', '2-201']], $this->steps->portal);
         $this->assertSame([[11, 12], [21]], $this->steps->recorded);
         $this->assertSame([], $this->steps->saved);
+        $this->assertSame(
+            [[1, [101, 102], StatementDelivery::Portal, 50.0, null], [2, [201], StatementDelivery::Portal, 50.0, null]],
+            $this->steps->sent
+        );
     }
 
     public function testPortalRunStopsAtAPatientWithoutPortalAccess(): void
@@ -295,6 +306,8 @@ final class FakeStatementRunSteps implements StatementRunSteps
     public array $portal = [];
     /** @var list<list<int>> */
     public array $recorded = [];
+    /** @var list<array{int, list<int>, StatementDelivery, float, ?int}> pid, encounters, delivery, amount due, document id */
+    public array $sent = [];
 
     public function appendInvoice(array &$stmt, int $pid, int $encounter, string $serviceDate, int $notice): void
     {
@@ -318,9 +331,10 @@ final class FakeStatementRunSteps implements StatementRunSteps
         return in_array($pid, $this->emptyFor, true) ? '' : 'statement ' . $pid . '|';
     }
 
-    public function saveDocument(int $pid, string $statement): void
+    public function saveDocument(int $pid, string $statement): int
     {
         $this->saved[] = [$pid, $statement];
+        return 500 + $pid;
     }
 
     public function email(int $pid, string $statement): void
@@ -345,6 +359,11 @@ final class FakeStatementRunSteps implements StatementRunSteps
     public function recordStatementRun(array $encounterIds): void
     {
         $this->recorded[] = $encounterIds;
+    }
+
+    public function statementSent(int $pid, array $encounters, StatementDelivery $delivery, float $amountDue, ?int $documentId): void
+    {
+        $this->sent[] = [$pid, $encounters, $delivery, $amountDue, $documentId];
     }
 }
 

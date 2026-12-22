@@ -49,8 +49,10 @@ interface StatementRunSteps
 
     /**
      * Save the statement in the patient's documents.
+     *
+     * @return ?int the document's id, or null if it wasn't saved
      */
-    public function saveDocument(int $pid, string $statement): void;
+    public function saveDocument(int $pid, string $statement): ?int;
 
     /**
      * Email the statement to the patient.
@@ -74,4 +76,11 @@ interface StatementRunSteps
      * @param list<int> $encounterIds form_encounter.id
      */
     public function recordStatementRun(array $encounterIds): void;
+
+    /**
+     * The statement went out and its invoices were counted (PatientStatementSentEvent).
+     *
+     * @param list<int> $encounters encounter numbers
+     */
+    public function statementSent(int $pid, array $encounters, StatementDelivery $delivery, float $amountDue, ?int $documentId): void;
 }

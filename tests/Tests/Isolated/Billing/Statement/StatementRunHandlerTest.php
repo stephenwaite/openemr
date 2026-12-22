@@ -265,8 +265,9 @@ final class HandlerTestSteps implements StatementRunSteps
         return in_array($pid, $this->emptyFor, true) ? '' : 'statement ' . $pid . '|';
     }
 
-    public function saveDocument(int $pid, string $statement): void
+    public function saveDocument(int $pid, string $statement): ?int
     {
+        return null;
     }
 
     public function email(int $pid, string $statement): void
@@ -289,6 +290,10 @@ final class HandlerTestSteps implements StatementRunSteps
     public function recordStatementRun(array $encounterIds): void
     {
         $this->recorded[] = $encounterIds;
+    }
+
+    public function statementSent(int $pid, array $encounters, StatementDelivery $delivery, float $amountDue, ?int $documentId): void
+    {
     }
 }
 
