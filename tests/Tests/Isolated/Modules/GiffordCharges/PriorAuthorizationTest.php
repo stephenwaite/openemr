@@ -34,4 +34,15 @@ final class PriorAuthorizationTest extends TestCase
         $this->assertSame('', PriorAuthorization::forForm('   '));
         $this->assertSame('', PriorAuthorization::forForm('123456789012345678901'));
     }
+
+    public function testAct111IsNotANumber(): void
+    {
+        foreach (['ACT111', ' act111 ', 'ACT 111', 'ACT-111', 'ACT111 PCP', 'ACT 111 ordered by primary care'] as $sent) {
+            $this->assertTrue(PriorAuthorization::isAct111($sent), $sent);
+            $this->assertSame('', PriorAuthorization::forForm($sent), $sent);
+        }
+        foreach (['', '123456789', 'ACT1112345', 'FACT111', 'VA0012345'] as $sent) {
+            $this->assertFalse(PriorAuthorization::isAct111($sent), $sent);
+        }
+    }
 }

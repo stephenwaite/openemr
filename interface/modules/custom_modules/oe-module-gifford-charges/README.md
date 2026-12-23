@@ -120,7 +120,9 @@ in one transaction:
   file gives an authorization number (`enc_auth_num`), with it in Prior Auth Number, so
   the 837P carries `REF*G1`. On an accident claim it goes on the same form as the cause.
   A number longer than the form's 20 characters is left off for a person to deal with.
-  An encounter that already exists is left as it is.
+  An encounter that already exists is left as it is. Gifford sends `ACT111` there for an
+  exam Vermont's Act 111 takes prior approval off: that is not a number, so whoever the
+  payer is the visit counts as having none (see Ordering provider below).
 - **VA Community Care with no authorization:** a visit whose payer is mapped to the
   insurance company with payer ID `VACCN` and that has no authorization number (none in
   `enc_auth_num`, or one too long for the form, and none on the Misc Billing Options of the
@@ -148,7 +150,8 @@ in one transaction:
   Plan, no prior approval) is not checked, nor is a visit where BCBSVT is secondary. On
   Fees > Gifford Charges it reads "prior approval:". Vermont's Act 111 takes prior approval
   off what primary care orders, so when the referring provider is primary care **Post it**
-  is all it takes. Otherwise ask Gifford for the number; **Post it** posts the charge
+  is all it takes. A charge Gifford sent `ACT111` for is not held (`BCBSVTADV` still is):
+  it posts and the claim names the ordering provider. Otherwise ask Gifford for the number; **Post it** posts the charge
   without one and a person adds the number on the encounter's Misc Billing Options (add the
   form when the encounter has none) before the claim goes. The visit's other lines post
   meanwhile.

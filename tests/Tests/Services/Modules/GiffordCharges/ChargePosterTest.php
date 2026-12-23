@@ -540,6 +540,44 @@ class ChargePosterTest extends TestCase
         $this->assertTrue($this->ordererIsReferrer($none), 'posted anyway, the claim names the ordering provider');
     }
 
+    public function testAct111InPlaceOfTheNumberSendsTheOrderingProviderInstead(): void
+    {
+        $bcbsvt = 'BCBSVT' . $this->token;
+        (new PayerMap())->set($bcbsvt, $this->companyId, new \DateTimeImmutable(self::NOW));
+        (new PayerMap())->set('BCBSVTADV', $this->companyId, new \DateTimeImmutable(self::NOW));
+        $this->price('70553', '26', '210.00');
+        $this->price('72148', '26', '150.00');
+        $this->billElectronically();
+        [$covered, $advantage] = $this->stage([
+            $this->bcbsvtRow($bcbsvt, 'C', '08/20/2026', ['enc_auth_num' => 'ACT111']),
+            $this->bcbsvtRow('BCBSVTADV', 'V', '08/21/2026', ['enc_auth_num' => 'ACT111']),
+        ]);
+
+        $this->post();
+
+        $line = $this->line($covered);
+        $this->assertSame('posted', $line['status'], 'Gifford said why there is no number');
+        $this->assertSame('held', $this->line($advantage)['status'], 'Act 111 is not sent for Medicare Advantage');
+        [$pid, $encounter] = [self::int($line['pid']), self::int($line['encounter'])];
+        $this->assertTrue($this->ordererIsReferrer($covered));
+        $starting = fn (string $start): array => array_values(array_filter(
+            $this->claimSegments($pid, $encounter),
+            static fn (string $s): bool => str_starts_with($s, $start)
+        ));
+        $this->assertSame([], $starting('REF*G1*'), 'not sent as a number');
+        $this->assertCount(1, $starting('NM1*DK*'));
+
+        // One an earlier version stored does not count as the encounter's number.
+        $writer = new SiteWriter();
+        $writer->addBillingOptions($pid, $encounter, null, 'ACT111');
+        $this->assertFalse($writer->hasPriorAuthorization($pid, $encounter));
+        QueryUtils::sqlStatementThrowException(
+            "UPDATE `form_misc_billing_options` SET `prior_auth_number` = '123456789' WHERE `pid` = ? AND `encounter` = ?",
+            [$pid, $encounter]
+        );
+        $this->assertTrue($writer->hasPriorAuthorization($pid, $encounter));
+    }
+
     public function testASecondVisitThatDayGoesOnTheFirstVisitsEncounter(): void
     {
         $this->billElectronically();
