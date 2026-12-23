@@ -234,17 +234,6 @@ final readonly class MeasureRepository
         return is_string($email) ? trim($email) : '';
     }
 
-    /** A user's name as "First Last", to sign an addendum request with; '' when unknown. */
-    public function userName(int $userId): string
-    {
-        $row = QueryUtils::querySingleRow('SELECT `fname`, `lname` FROM `users` WHERE `id` = ?', [$userId]);
-        if (!is_array($row)) {
-            return '';
-        }
-
-        return trim(self::text($row['fname'] ?? null) . ' ' . self::text($row['lname'] ?? null));
-    }
-
     public function pendingCount(): int
     {
         $count = QueryUtils::fetchSingleValue(
