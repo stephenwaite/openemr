@@ -2125,9 +2125,8 @@ class ChargePosterTest extends TestCase
         QueryUtils::sqlStatementThrowException("UPDATE `users` SET `email` = 'ray@example.org' WHERE `id` = ?", [$this->providerId]);
         $this->assertSame('ray@example.org', $repository->readerEmail($this->renderingNpi));
         $this->assertSame('', $repository->readerEmail(''));
-        $this->assertSame('Ray Reader', $repository->userName($this->providerId));
 
-        $request = AddendumRequest::for($pending[0], $repository->readerEmail($this->renderingNpi), 'Cody Coder', new \DateTimeImmutable('2026-09-01'));
+        $request = AddendumRequest::for($pending[0], $repository->readerEmail($this->renderingNpi), new \DateTimeImmutable('2026-09-01'));
         $this->assertSame('ray@example.org', $request->to);
         $this->assertSame('Addendum request: accession A' . $this->token . ', DOS 08/20/2026', $request->subject);
         $this->assertStringContainsString(AddendumRequest::ask(Measure::M405), $request->body);

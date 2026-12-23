@@ -40,10 +40,11 @@ final readonly class AddendumRequest
     }
 
     /**
+     * Signed off with "Thank you," only: the email it goes out in carries the sender.
+     *
      * @param string $readerEmail the reading radiologist's email on the site; '' when none
-     * @param string $sender the coder's name, to sign with
      */
-    public static function for(PendingMeasure $item, string $readerEmail, string $sender, \DateTimeImmutable $today): self
+    public static function for(PendingMeasure $item, string $readerEmail, \DateTimeImmutable $today): self
     {
         $reader = trim($item->reader);
         $exam = $item->code . ($item->modifiers === '' ? '' : '-' . $item->modifiers);
@@ -59,8 +60,6 @@ final readonly class AddendumRequest
         $lines[] = 'If it applies, could you add an addendum to the report?';
         $lines[] = '';
         $lines[] = 'Thank you,';
-        $lines[] = $sender;
-        $lines[] = 'Care Management Solutions, billing for Rutland Radiologists PC';
 
         return new self(
             $readerEmail,

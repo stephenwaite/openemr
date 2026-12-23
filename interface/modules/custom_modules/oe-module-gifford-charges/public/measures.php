@@ -118,12 +118,11 @@ foreach (Measure::cases() as $measure) {
 }
 $pending = $measures->pending();
 // A filled-in addendum request per measure, for the coder to copy into an email.
-$sender = $measures->userName($userId);
 $requests = [];
 $emails = [];
 foreach ($pending as $item) {
     $emails[$item->readerNpi] ??= $measures->readerEmail($item->readerNpi);
-    $requests[$item->id] = AddendumRequest::for($item, $emails[$item->readerNpi], $sender, $clock->now());
+    $requests[$item->id] = AddendumRequest::for($item, $emails[$item->readerNpi], $clock->now());
 }
 echo $twig->render('@gifford/measures.html.twig', [
     'messages' => $messages,
