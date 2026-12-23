@@ -456,11 +456,16 @@ final readonly class ChargePoster
                     implode(', ', $postedAs)
                 );
             }
-            // BCBSVT's prior approval list: the claim needs the number Gifford got for the exam.
+            // BCBSVT's prior approval list: the claim needs the number Gifford got for the exam,
+            // or, when Gifford says Act 111 covers it, the ordering provider on its lines.
+            $sentAuthorization = self::encounterOf($parsed)->authorizationNumber;
+            $act111 = PriorAuthorization::isAct111($sentAuthorization)
+                && BcbsvtPriorApproval::namesOrderingProvider($primaryMnemonic, $charge->code);
             if (
                 !$line->released
                 && BcbsvtPriorApproval::applies($primaryMnemonic, $primaryMemberId, $placeOfService, $charge->code)
-                && PriorAuthorization::forForm(self::encounterOf($parsed)->authorizationNumber) === ''
+                && PriorAuthorization::forForm($sentAuthorization) === ''
+                && !$act111
                 && !$authorized
             ) {
                 $problems[] = BcbsvtPriorApproval::problem($primaryMnemonic, $charge->codeType, $charge->code);

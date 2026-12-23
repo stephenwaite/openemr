@@ -543,18 +543,24 @@ final class SiteWriter
     /**
      * Whether the encounter already has a prior authorization number on a Misc Billing
      * Options form: the one Gifford sent with the visit's first charge, or one a person typed.
+     * ACT111 there, as earlier versions stored it, is not a number.
      */
     public function hasPriorAuthorization(int $pid, int $encounter): bool
     {
-        $found = QueryUtils::fetchSingleValue(
-            'SELECT COUNT(*) AS n FROM `forms` AS f JOIN `form_misc_billing_options` AS m ON m.`id` = f.`form_id`'
+        $numbers = QueryUtils::fetchTableColumn(
+            'SELECT m.`prior_auth_number` FROM `forms` AS f JOIN `form_misc_billing_options` AS m ON m.`id` = f.`form_id`'
             . " WHERE f.`pid` = ? AND f.`encounter` = ? AND f.`formdir` = 'misc_billing_options' AND f.`deleted` = 0"
-            . " AND TRIM(COALESCE(m.`prior_auth_number`, '')) <> ''",
-            'n',
+            . ' AND m.`prior_auth_number` IS NOT NULL',
+            'prior_auth_number',
             [$pid, $encounter]
         );
+        foreach ($numbers as $number) {
+            if (is_string($number) && PriorAuthorization::forForm($number) !== '') {
+                return true;
+            }
+        }
 
-        return is_numeric($found) && (int) $found > 0;
+        return false;
     }
 
     /**
