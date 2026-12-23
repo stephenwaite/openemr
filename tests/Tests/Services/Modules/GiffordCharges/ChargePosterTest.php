@@ -30,6 +30,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\AddOnCodes;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargeLineRepository;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\Corrections;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\HoldCodes;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\MergeSkip;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PostResult;
@@ -177,6 +178,7 @@ class ChargePosterTest extends TestCase
                 QueryUtils::sqlStatementThrowException('DELETE FROM `contact` WHERE `id` = ?', [$contactId]);
             }
             QueryUtils::sqlStatementThrowException('DELETE FROM `claims` WHERE `patient_id` = ?', [$pid]);
+            QueryUtils::sqlStatementThrowException('DELETE FROM `ar_activity` WHERE `pid` = ?', [$pid]);
             QueryUtils::sqlStatementThrowException('DELETE FROM `form_misc_billing_options` WHERE `pid` = ?', [$pid]);
             foreach (['billing', 'forms', 'form_encounter', 'insurance_data', 'employer_data', 'patient_data'] as $table) {
                 QueryUtils::sqlStatementThrowException('DELETE FROM `' . $table . '` WHERE `pid` = ?', [$pid]);
@@ -2646,6 +2648,155 @@ class ChargePosterTest extends TestCase
         $this->assertSame(1, $this->post()->posted);
         $this->assertSame(['posted', 'held'], [$this->line($charge)['status'], $this->line($reversal)['status']]);
         $this->assertStringNotContainsString(ChargePoster::VISIT_PREFIX, implode("\n", $this->problems($reversal)));
+    }
+
+    public function testAReversalOfAChargeNotPostedYetSettlesBothAndTheVisitsOtherChargePosts(): void
+    {
+        [$other, $charge, $reversal] = $this->stage([
+            $this->row(['chg_cpt' => $this->bareCode, 'chg_accession' => 'B' . $this->token, 'chg_unique_id' => 'B1' . $this->token]),
+            $this->row(['chg_unique_id' => 'A1' . $this->token]),
+            $this->reversalRow('A1' . $this->token),
+        ]);
+
+        $result = $this->post();
+        $this->assertSame([1, 1], [$result->posted, $result->reversals]);
+        $this->assertSame(['posted', 'reversed', 'reversal'], $this->statuses($other, $charge, $reversal));
+        $codes = array_column($this->billed($other), 1);
+        $this->assertContains($this->bareCode, $codes);
+        $this->assertNotContains($this->code, $codes);
+    }
+
+    public function testAReversalOfAnUnbilledChargeWaitsUntilAPersonDeletesItFromTheFeeSheet(): void
+    {
+        [$charge] = $this->stage([$this->row(['chg_unique_id' => 'A1' . $this->token])]);
+        $this->assertSame(1, $this->post()->posted);
+        [$reversal] = $this->stage([$this->reversalRow('A1' . $this->token)]);
+
+        $this->assertSame(0, $this->post()->reversals);
+        $this->assertSame(['posted', 'held'], $this->statuses($charge, $reversal));
+        $this->assertStringStartsWith(Corrections::REVERSAL_PREFIX, $this->problems($reversal)[0]);
+        $this->assertStringContainsString('not billed yet: delete it from the fee sheet', $this->problems($reversal)[0]);
+
+        QueryUtils::sqlStatementThrowException('UPDATE `billing` SET `activity` = 0 WHERE `id` = ?', [$this->line($charge)['billing_id']]);
+        $this->assertSame(1, $this->post()->reversals);
+        $this->assertSame(['reversed', 'reversal'], $this->statuses($charge, $reversal));
+    }
+
+    public function testAReversalOfABilledChargeNamesThePayerAndHowToCorrectTheClaim(): void
+    {
+        [$charge] = $this->stage([$this->row(['chg_unique_id' => 'A1' . $this->token])]);
+        $this->assertSame(1, $this->post()->posted);
+        $this->bill($charge, 'ICN' . $this->token);
+        // Reversed and sent again on another visit: not a duplicate of the billed one.
+        [$reversal, $again] = $this->stage([
+            $this->reversalRow('A1' . $this->token),
+            $this->row(['chg_unique_id' => 'A2' . $this->token, 'encounter_num' => 'GH2-' . $this->token]),
+        ]);
+
+        $this->post();
+        $this->assertSame(['posted', 'held', 'held'], $this->statuses($charge, $reversal, $again));
+        $problem = $this->problems($reversal)[0];
+        $this->assertStringContainsString('billed 2026-09-01 to Payer ' . $this->token, $problem);
+        $this->assertStringContainsString('replacement claim', $problem);
+        $this->assertStringContainsString('payer claim number ICN' . $this->token, $problem);
+        $this->assertStringContainsString('reversal (line id ' . $reversal . ') waits for a person', implode("\n", $this->problems($again)));
+
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 2 WHERE `id` = ?', [$this->companyId]);
+        $this->post();
+        $this->assertStringContainsString('clerical reopening', $this->problems($reversal)[0]);
+        QueryUtils::sqlStatementThrowException('UPDATE `insurance_companies` SET `ins_type_code` = 17 WHERE `id` = ?', [$this->companyId]);
+
+        // The claim corrected and the line off the fee sheet: the reversal clears, the charge sent again posts.
+        QueryUtils::sqlStatementThrowException('UPDATE `billing` SET `activity` = 0 WHERE `id` = ?', [$this->line($charge)['billing_id']]);
+        $result = $this->post();
+        $this->assertSame([1, 1], [$result->reversals, $result->posted]);
+        $this->assertSame(['reversed', 'reversal', 'posted'], $this->statuses($charge, $reversal, $again));
+    }
+
+    public function testAReversalWithNoChargeToMatchOrOfPartOfTheUnitsIsHeld(): void
+    {
+        [$unknown, $noOid, $charge, $part] = $this->stage([
+            $this->reversalRow('NONE' . $this->token),
+            $this->reversalRow(''),
+            $this->row(['chg_unique_id' => 'A1' . $this->token, 'chg_units' => '2']),
+            $this->reversalRow('A1' . $this->token),
+        ]);
+
+        $this->post();
+        $this->assertSame(['held', 'held', 'posted', 'held'], $this->statuses($unknown, $noOid, $charge, $part));
+        $this->assertStringContainsString('has not come from Gifford', $this->problems($unknown)[0]);
+        $this->assertStringContainsString('sent no original_oid', $this->problems($noOid)[0]);
+        $this->assertStringContainsString('reverses 1 of the 2 units', $this->problems($part)[0]);
+    }
+
+    public function testAnAddendumIsDoneUnlessItsChargeIsBilledAndWaitsForItsCharge(): void
+    {
+        [$charge] = $this->stage([$this->row(['chg_unique_id' => 'A1' . $this->token])]);
+        $this->assertSame(1, $this->post()->posted);
+        [$early, $orphan] = $this->stage([$this->addendumRow('A' . $this->token), $this->addendumRow('Z' . $this->token)]);
+
+        $result = $this->post();
+        $this->assertSame([1, 0], [$result->addenda, $result->posted]);
+        $this->assertSame(['addendum', 'held'], $this->statuses($early, $orphan));
+        $this->assertStringStartsWith(Corrections::ADDENDUM_PREFIX, $this->problems($orphan)[0]);
+        $this->assertStringContainsString('no charge on accession Z' . $this->token, $this->problems($orphan)[0]);
+
+        $this->bill($charge, '');
+        [$late] = $this->stage([$this->addendumRow('A' . $this->token)]);
+        $this->post();
+        $this->assertSame('held', $this->line($late)['status']);
+        $this->assertStringContainsString('was billed 2026-09-01 to Payer ' . $this->token, $this->problems($late)[0]);
+        $this->assertStringContainsString('none on file yet', $this->problems($late)[0]);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function reversalRow(string $originalOid): array
+    {
+        return $this->row(['action_type' => 'REVERSAL', 'original_oid' => $originalOid, 'chg_units' => '-1', 'chg_unique_id' => 'R' . bin2hex(random_bytes(3)) . '~']);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function addendumRow(string $accession): array
+    {
+        return $this->row([
+            'action_type' => 'ADDENDUM',
+            'chg_accession' => $accession,
+            'chg_units' => '0',
+            'report_status' => 'Addendum',
+            'chg_unique_id' => 'D' . bin2hex(random_bytes(3)),
+        ]);
+    }
+
+    /**
+     * Mark a posted line's charge billed 2026-09-01 on a claim to the test payer, with its 835 claim number when one is given.
+     */
+    private function bill(int $lineId, string $claimNumber): void
+    {
+        $line = $this->line($lineId);
+        QueryUtils::sqlStatementThrowException("UPDATE `billing` SET `billed` = 1, `bill_date` = '2026-09-01 10:00:00' WHERE `id` = ?", [$line['billing_id']]);
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO `claims` (`patient_id`, `encounter_id`, `version`, `payer_id`, `status`, `payer_type`, `bill_time`) VALUES (?, ?, 1, ?, 2, 1, '2026-09-01 10:00:00')",
+            [$line['pid'], $line['encounter'], $this->companyId]
+        );
+        if ($claimNumber !== '') {
+            QueryUtils::sqlStatementThrowException(
+                "INSERT INTO `ar_activity` (`pid`, `encounter`, `sequence_no`, `code`, `payer_type`, `post_time`, `post_user`, `session_id`, `modified_time`, `follow_up`, `account_code`, `payer_claim_number`)"
+                . " VALUES (?, ?, 1, '', 1, '2026-09-15 10:00:00', 1, 0, '2026-09-15 10:00:00', '', '', ?)",
+                [$line['pid'], $line['encounter'], $claimNumber]
+            );
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function statuses(int ...$lineIds): array
+    {
+        return array_map(fn (int $id): string => self::text($this->line($id)['status']), array_values($lineIds));
     }
 
     public function testAHeldCodeChangedToOneOffTheListPosts(): void

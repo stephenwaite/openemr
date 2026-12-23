@@ -26,4 +26,10 @@ enum LineStatus: string
     case Duplicate = 'duplicate';
     /** A person chose not to post it. */
     case Skipped = 'skipped';
+    /** A charge Gifford reversed: not posted, or taken off the fee sheet. */
+    case Reversed = 'reversed';
+    /** A reversal row whose charge is reversed: nothing to post. */
+    case Reversal = 'reversal';
+    /** An addendum row (an updated report for a charge sent before): nothing to post. */
+    case Addendum = 'addendum';
 }
