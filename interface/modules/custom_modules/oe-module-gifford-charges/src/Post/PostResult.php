@@ -27,6 +27,10 @@ final class PostResult
     public int $measures = 0;
     /** Lines held for their diagnoses to be confirmed (counted in held too). */
     public int $diagnoses = 0;
+    /** Reversal rows settled with nothing left for a person (Corrections). */
+    public int $reversals = 0;
+    /** Addendum rows settled with nothing left for a person (Corrections). */
+    public int $addenda = 0;
 
     /** @return array<string, int> */
     public function toArray(): array
@@ -40,6 +44,8 @@ final class PostResult
             'patients_created' => $this->patientsCreated,
             'measures' => $this->measures,
             'diagnoses' => $this->diagnoses,
+            'reversals' => $this->reversals,
+            'addenda' => $this->addenda,
         ];
     }
 }

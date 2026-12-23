@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS `gifford_charge_line` (
     `unique_id` VARCHAR(128) NOT NULL DEFAULT '' COMMENT 'chg_unique_id: the id the Gifford extract gives the charge; empty for a file sent without one',
     `raw_json` MEDIUMTEXT NOT NULL COMMENT 'the row as read: column name => value',
     `problems_json` TEXT NOT NULL COMMENT 'JSON list of problems; empty list when none',
-    `status` VARCHAR(16) NOT NULL COMMENT 'staged: ready to post; held: has problems; posted; duplicate: already posted from an earlier file; skipped: a person chose not to post it',
+    `status` VARCHAR(16) NOT NULL COMMENT 'staged: ready to post; held: has problems; posted; duplicate: already posted from an earlier file; skipped: a person chose not to post it; reversed: a charge Gifford reversed; reversal: a reversal row, done; addendum: an addendum row, done',
     `released` TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1: a person chose to post a line held as a corrected re-send or a repeat procedure',
     `added_modifier` VARCHAR(2) NOT NULL DEFAULT '' COMMENT 'repeat procedure modifier (76 or 77) a person chose to post the line with',
     `changed_code` VARCHAR(16) NOT NULL DEFAULT '' COMMENT 'the code a person chose to post the line with in place of the one Gifford sent, which stays in raw_json',

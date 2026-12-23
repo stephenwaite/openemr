@@ -200,6 +200,80 @@ final class ChargeLineRepository
     }
 
     /**
+     * The newest other line Gifford gave this id (chg_unique_id), with its row.
+     *
+     * @return ?array{id: int, status: string, billing_id: int, code: string, date_of_service: string, raw: array<string, string>}
+     */
+    public function findByUniqueId(string $uniqueId, int $exceptId): ?array
+    {
+        if ($uniqueId === '') {
+            return null;
+        }
+        $found = $this->found(
+            'WHERE `unique_id` = ? AND `id` <> ? ORDER BY `id` DESC LIMIT 1',
+            [mb_substr($uniqueId, 0, 128), $exceptId]
+        );
+
+        return $found[0] ?? null;
+    }
+
+    /**
+     * Every other line on this accession, oldest first, with its row.
+     *
+     * @return list<array{id: int, status: string, billing_id: int, code: string, date_of_service: string, raw: array<string, string>}>
+     */
+    public function onAccession(string $accession, int $exceptId): array
+    {
+        if ($accession === '') {
+            return [];
+        }
+
+        return $this->found('WHERE `accession` = ? AND `id` <> ? ORDER BY `batch_id`, `line_number`', [$accession, $exceptId]);
+    }
+
+    /**
+     * @param list<int|string> $binds
+     * @return list<array{id: int, status: string, billing_id: int, code: string, date_of_service: string, raw: array<string, string>}>
+     */
+    private function found(string $where, array $binds): array
+    {
+        $rows = QueryUtils::fetchRecords(
+            'SELECT `id`, `status`, `billing_id`, `code`, `date_of_service`, `raw_json` FROM `gifford_charge_line` ' . $where,
+            $binds
+        );
+        $found = [];
+        foreach ($rows as $row) {
+            $found[] = [
+                'id' => self::int($row['id'] ?? null),
+                'status' => self::text($row['status'] ?? null),
+                'billing_id' => self::int($row['billing_id'] ?? null),
+                'code' => self::text($row['code'] ?? null),
+                'date_of_service' => self::text($row['date_of_service'] ?? null),
+                'raw' => self::rawValues($row['raw_json'] ?? null),
+            ];
+        }
+
+        return $found;
+    }
+
+    /**
+     * A charge Gifford reversed: it never posts, or its fee sheet line is gone. A posted
+     * line keeps its patient, encounter and billing line ids.
+     */
+    public function markReversed(int $lineId, int $reversalLineId, \DateTimeImmutable $at): void
+    {
+        $this->setStatus($lineId, LineStatus::Reversed, ['reversed by line id ' . $reversalLineId], $at);
+    }
+
+    /**
+     * A reversal row (Reversal) or an addendum row (Addendum) that needs nothing more.
+     */
+    public function markCorrectionDone(int $lineId, LineStatus $status, string $note, \DateTimeImmutable $at): void
+    {
+        $this->setStatus($lineId, $status, [$note], $at);
+    }
+
+    /**
      * @param int $originalLineId the line (id) this one repeats, posted or posting in this run
      */
     public function markDuplicate(int $lineId, int $originalLineId, \DateTimeImmutable $at): void

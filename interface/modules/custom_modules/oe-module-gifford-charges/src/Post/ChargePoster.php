@@ -85,6 +85,11 @@ use Psr\Clock\ClockInterface;
  * A line identical to a charge posted from an earlier file on the same accession (the file
  * sent again) is marked duplicate.
  *
+ * Gifford's reversal and addendum rows are settled before any visit is read (Corrections):
+ * a charge reversed before it posts never does, and a reversal or addendum that needs a
+ * person (the charge is posted or billed) is held with what to do. While a reversal waits,
+ * the same charge sent again is held with it instead of being marked duplicate.
+ *
  * A charge that needs quality measure answers (MeasureRules) is held until the coder
  * answers, or releases it, on Fees > Quality Measures; it then posts with the claims
  * measures' G-codes beside it.
@@ -178,6 +183,7 @@ final readonly class ChargePoster
         private ?HoldCodes $holdCodes = null,
         private PatientPayers $patientPayers = new PatientPayers(),
         private ExamLists $examLists = new ExamLists(),
+        private Corrections $corrections = new Corrections(),
     ) {
     }
 
@@ -213,7 +219,10 @@ final readonly class ChargePoster
         // counts even while its other code waits (for measure answers, say).
         /** @var array<string, array<int, string>> $pendingCodes line id => code */
         $pendingCodes = [];
-        foreach ($this->lines->pendingLines() as $line) {
+        // Reversal and addendum rows first: a charge reversed before it posted never does.
+        $settled = $this->corrections->apply($this->lines->pendingLines(), $now, $result);
+        $awaitingReversal = $settled['awaiting'];
+        foreach ($settled['lines'] as $line) {
             $parsed = $this->parser->parse($line->row);
             if ($this->dx !== null) {
                 $parsed = $parsed->without(ChargeRowParser::NO_DIAGNOSES);
@@ -232,7 +241,7 @@ final readonly class ChargePoster
         foreach ($groups as $group) {
             $first = $group[0]['parsed'];
             $day = $first->patient === null || $first->charge === null ? '' : self::dayKey($first->patient->mrn, $first->charge->dateOfService);
-            $this->postGroup($group, $settings, $now, $result, $checkCci ? ($pendingCodes[$day] ?? []) : null);
+            $this->postGroup($group, $settings, $now, $result, $checkCci ? ($pendingCodes[$day] ?? []) : null, $awaitingReversal);
         }
 
         return $result;
@@ -241,8 +250,16 @@ final readonly class ChargePoster
     /**
      * @param list<array{line: PendingLine, parsed: ParsedRow}> $group
      * @param ?array<int, string> $pendingCodes the patient's pending codes that day by line id; null: no NCCI check
+     * @param array<int, int> $awaitingReversal posted lines whose reversal waits for a person, by line id => the reversal's
      */
-    private function postGroup(array $group, PostSettings $settings, \DateTimeImmutable $now, PostResult $result, ?array $pendingCodes = null): void
+    private function postGroup(
+        array $group,
+        PostSettings $settings,
+        \DateTimeImmutable $now,
+        PostResult $result,
+        ?array $pendingCodes = null,
+        array $awaitingReversal = [],
+    ): void
     {
         if ($group === []) {
             return;
@@ -415,6 +432,17 @@ final readonly class ChargePoster
                 }
                 $earlier = $corrected ?? $earlier;
                 $postedAs[] = sprintf('%s%s x%d', $earlier->code, $earlier->modifiers === [] ? '' : '-' . implode(':', $earlier->modifiers), $earlier->units);
+            }
+            // The same charge again while Gifford's reversal of the posted one waits: a charge
+            // reversed and sent again (moved to another visit, say), not a duplicate.
+            if ($duplicateOf !== null && isset($awaitingReversal[$duplicateOf])) {
+                $problems[] = sprintf(
+                    '%s the same charge as line id %d, whose reversal (line id %d) waits for a person; this line posts once that clears',
+                    Corrections::REVERSAL_PREFIX,
+                    $duplicateOf,
+                    $awaitingReversal[$duplicateOf]
+                );
+                $duplicateOf = null;
             }
             if ($duplicateOf !== null) {
                 $this->lines->markDuplicate($line->id, $duplicateOf, $now);
