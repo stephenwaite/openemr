@@ -34,6 +34,7 @@ final readonly class HeldLine
      * @param bool $cciPair held as the column 2 code of an NCCI pair that allows a modifier, which a person can release to post with 59
      * @param bool $lifetime held as a second exam Medicare pays once per patient, which a person can release to post anyway
      * @param bool $supplementFirst held for a Medicare supplement sent as the primary, which a person can release to post with Medicare first
+     * @param bool $smokingStatus held as a lung screening CT without a clear smoking status, which a person can release to post anyway
      */
     public function __construct(
         public int $id,
@@ -63,6 +64,7 @@ final readonly class HeldLine
         public bool $lifetime = false,
         public bool $supplementFirst = false,
         public ?GiffordDetails $details = null,
+        public bool $smokingStatus = false,
     ) {
     }
 }

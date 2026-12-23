@@ -150,6 +150,7 @@ final readonly class ReviewRepository
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::LIFETIME_PREFIX)) !== [],
                 array_filter($problems, static fn (string $p): bool => str_starts_with($p, SupplementFirst::PREFIX)) !== [],
                 GiffordDetails::fromRaw($raw),
+                array_filter($problems, static fn (string $p): bool => str_starts_with($p, ChargePoster::SMOKING_PREFIX)) !== [],
             );
         }
 

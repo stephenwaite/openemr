@@ -1563,6 +1563,29 @@ class ChargePosterTest extends TestCase
         );
     }
 
+    public function testALungScreeningCtWithAnUnclearNicotineCodeIsHeldUntilReleased(): void
+    {
+        $this->price('71271', '26', '40.00');
+        [$first, $second] = $this->diagnosisCodes(2);
+        [$lineId] = $this->stage([
+            $this->row(['chg_cpt' => '71271', 'enc_dx_codes' => "$first,$second,F17.200"]),
+        ]);
+
+        $this->assertSame(0, $this->post()->posted);
+        $this->assertSame('held', $this->line($lineId)['status']);
+        $problems = $this->problems($lineId);
+        $this->assertCount(1, $problems);
+        $this->assertStringStartsWith(ChargePoster::SMOKING_PREFIX . ' 71271 needs F17.21-', $problems[0]);
+        $this->assertStringContainsString('Gifford sent F17.200', $problems[0]);
+
+        QueryUtils::sqlStatementThrowException('UPDATE gifford_charge_line SET released = 1 WHERE id = ?', [$lineId]);
+        $this->assertSame(1, $this->post()->posted, implode('; ', $this->problems($lineId)));
+        $this->assertSame(
+            [['ICD10', $first, ''], ['ICD10', $second, ''], ['CPT4', '71271', "ICD10|$first:ICD10|$second:"]],
+            $this->billed($lineId)
+        );
+    }
+
     public function testAnUnmappedPayerHoldsTheLineUntilItIsMapped(): void
     {
         [$lineId] = $this->stage([$this->row(['ins1_mnemonic' => 'NEW' . $this->token, 'ins1_payer_name' => 'NEW PLAN'])]);

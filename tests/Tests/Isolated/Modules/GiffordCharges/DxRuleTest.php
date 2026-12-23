@@ -235,4 +235,30 @@ final class DxRuleTest extends TestCase
 
         DxLists::fromFile(__FILE__);
     }
+
+    /**
+     * @param list<string> $codes
+     * @param list<string> $gifford
+     */
+    #[DataProvider('unclearSmokingStatuses')]
+    public function testUnclearSmokingStatus(string $cpt, array $codes, array $gifford, ?string $expected): void
+    {
+        $this->assertSame($expected, DxRule::unclearSmokingStatus($cpt, $codes, $gifford));
+    }
+
+    /**
+     * @return array<string, array{string, list<string>, list<string>, ?string}>
+     *
+     * @codeCoverageIgnore Data providers run before coverage instrumentation starts.
+     */
+    public static function unclearSmokingStatuses(): array
+    {
+        return [
+            'on the charge' => ['71271', ['F17.200', 'Z12.2'], [], 'F17.200'],
+            'further down Gifford\'s list' => ['71271', ['Z12.2', 'R91.1'], ['Z12.2', 'R91.1', 'F17.290'], 'F17.290'],
+            'has a status' => ['71271', ['Z12.2', 'F17.210'], ['F17.200', 'F17.210'], null],
+            'former smoker' => ['71271', ['Z12.2', 'Z87.891'], [], null],
+            'another exam' => ['71250', ['F17.200'], ['F17.200'], null],
+        ];
+    }
 }

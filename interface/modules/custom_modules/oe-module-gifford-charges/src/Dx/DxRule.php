@@ -196,6 +196,23 @@ final class DxRule
     }
 
     /**
+     * The nicotine code that keeps a low-dose CT lung cancer screening from a smoking status
+     * (F17.200, say: withSmokingStatus() lets the codes stand), or null when the charge has a
+     * status or is another exam. Which tobacco product it was takes a person.
+     *
+     * @param list<string> $codes the codes the charge would post with, after withSmokingStatus()
+     * @param list<string> $gifford the codes Gifford sent for the visit
+     */
+    public static function unclearSmokingStatus(string $cpt, array $codes, array $gifford): ?string
+    {
+        if (strtoupper(trim($cpt)) !== self::LUNG_SCREENING_CPT || array_filter($codes, self::isSmokingStatus(...)) !== []) {
+            return null;
+        }
+
+        return array_values(array_filter([...$codes, ...$gifford], self::isOtherNicotine(...)))[0] ?? null;
+    }
+
+    /**
      * Whether the code is a nicotine dependence code other than the cigarette ones (F17.20-,
      * F17.22-, F17.29-).
      */

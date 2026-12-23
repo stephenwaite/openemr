@@ -18,6 +18,7 @@ use Cmsvt\OpenEMR\Modules\GiffordCharges\Model\Address;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Parse\ChargeRowParser;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Payer\PayerMap;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\BcbsvtPriorApproval;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\ChargePoster;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Post\PriceBook;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Reader\RawRow;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Review\HeldLine;
@@ -198,6 +199,18 @@ class ReviewRepositoryTest extends TestCase
         );
         $this->assertNull($held[1]->report, 'a line from a file without report columns');
         $this->assertSame([true, false], [$held[0]->expectedDenial, $held[1]->expectedDenial], 'a GZ line can be released');
+    }
+
+    public function testALineHeldForItsSmokingStatusCanBePostedAnyway(): void
+    {
+        [$smoking, $other] = $this->stageHeld([
+            [$this->row('NEW' . $this->token, 'S3' . $this->token), [ChargePoster::SMOKING_PREFIX . ' 71271 needs F17.21-']],
+            [$this->row('NEW' . $this->token, 'S4' . $this->token), ['enc_dx_codes has no ICD-10 codes']],
+        ]);
+        $review = new ReviewRepository(new ChargeRowParser(), new PayerMap());
+
+        $held = array_values(array_filter($review->heldLines(), static fn (HeldLine $l): bool => in_array($l->id, [$smoking, $other], true)));
+        $this->assertSame([true, false], array_map(static fn (HeldLine $l): bool => $l->smokingStatus, $held));
     }
 
     public function testALineHeldForBcbsvtsPriorApprovalCanBePostedAnyway(): void

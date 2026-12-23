@@ -139,6 +139,9 @@ final readonly class ChargePoster
      */
     public const LIFETIME_PREFIX = 'once per patient:';
 
+    /** Starts the problem on a lung screening CT whose nicotine code does not say cigarettes. */
+    public const SMOKING_PREFIX = 'smoking status:';
+
     /** The start of the problem a missing referring provider holds a line with. */
     public const REFERRER_PREFIX = 'no referring provider:';
 
@@ -548,6 +551,16 @@ final readonly class ChargePoster
             // A lung screening CT carries the smoking status Medicare looks for.
             if ($diagnoses !== null) {
                 $diagnoses = DxRule::withSmokingStatus($charge->code, $diagnoses, $visit->diagnoses);
+                $nicotine = $line->released ? null : DxRule::unclearSmokingStatus($charge->code, $diagnoses, $visit->diagnoses);
+                if ($nicotine !== null) {
+                    $problems[] = sprintf(
+                        '%s %s needs F17.21- (cigarettes) or Z87.891 (former smoker), and Gifford sent %s; '
+                        . 'find out which, then post it and correct the fee sheet before billing, or skip it',
+                        self::SMOKING_PREFIX,
+                        $charge->code,
+                        $nicotine
+                    );
+                }
             }
             if ($problems !== [] || $priced === null || $providerId === null || $diagnoses === null) {
                 $this->lines->hold($line->id, $problems, $now);
