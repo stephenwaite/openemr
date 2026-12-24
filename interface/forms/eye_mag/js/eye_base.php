@@ -1326,7 +1326,7 @@ function rebuild_IMP(obj2) {
  * Duplicates are removed by server.
  */
 function build_IMPPLAN(items,nodisplay) {
-    var contents_here;
+    var contents_here, no_code_label = "<i class='fa fa-search-plus'></i>&nbsp;Code"; // our markup; other codes are escaped
     if (typeof nodisplay == "undefined") {
       $('#IMPPLAN_zone').html("");
     }
@@ -1347,7 +1347,7 @@ function build_IMPPLAN(items,nodisplay) {
             if (!value.codetext) value.codetext="";
             if (!value.code) value.code="";
             if ((value.code==="") || (value.code.match(/Code/) || (value.code==null))) {
-              value.code="<i class='fa fa-search-plus'></i>&nbsp;Code";
+              value.code=no_code_label;
             } else {
               count_dx++;
 
@@ -1417,7 +1417,7 @@ function build_IMPPLAN(items,nodisplay) {
                contents_here = "<span class='bold' contenteditable title='<?php echo xla('Click to edit'); ?>' id='IMPRESSION_"+index+"'>" +
                jsText(value.title) +"</span>"+
                " <span contenteditable class='float-right' onclick='sel_diagnosis("+index+","+jsAttr(JSON.stringify(title2))+");' title='"+jsAttr(value.codetext)+"' id='CODE_"+index+"'>"+
-               jsText(value.code) + "</span>"+
+               (value.code === no_code_label ? no_code_label : jsText(value.code)) + "</span>"+
                "<br /><textarea id='PLAN_"+index+"' name='PLAN_"+index+
                "' style='width:100%;max-width:100%;height:auto;min-height:3em;overflow-y: hidden;padding-top: 1.1em; '>"+
                jsText(value.plan) +"</textarea><br /></li>";
