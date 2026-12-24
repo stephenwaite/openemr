@@ -196,6 +196,10 @@ class ClaimPostingTest extends TestCase
             . "VALUES (?, '2026-09-15 00:00:00', 'CPT4', '99213', ?, 1, 1, 'Default', 1, 7, 'test', 1, 1, 100.00, 1, '')",
             [self::OTHER_CHARGE, self::OTHER_PID]
         );
+        QueryUtils::sqlInsert(
+            'INSERT INTO form_encounter (pid, encounter, date) VALUES (?, 7, ?)',
+            [self::OTHER_PID, self::DOS . ' 00:00:00']
+        );
         $line = new ServiceLine('99213', '', 100.00, 70.0, 80.0, null, [new Adjustment('CO', '45', 30.00)], (string) self::OTHER_CHARGE);
 
         // Paid as primary and as secondary, denied, and reversed: no status writes for the claim.
@@ -213,6 +217,32 @@ class ClaimPostingTest extends TestCase
                 $this->report($result)
             );
         }
+    }
+
+    /**
+     * A claim sent before line control numbers were: the payer's own number is the id of
+     * another patient's charge from another day.
+     */
+    public function testAPayersOwnNumberThatIsAnUnrelatedChargePosts(): void
+    {
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO billing (id, date, code_type, code, pid, provider_id, user, groupname, authorized, "
+            . "encounter, code_text, billed, activity, fee, units, modifier) "
+            . "VALUES (?, '2025-10-15 00:00:00', 'CPT4', '99213', ?, 1, 1, 'Default', 1, 7, 'test', 1, 1, 100.00, 1, '')",
+            [self::OTHER_CHARGE, self::OTHER_PID]
+        );
+        QueryUtils::sqlInsert(
+            "INSERT INTO form_encounter (pid, encounter, date) VALUES (?, 7, '2025-10-15 00:00:00')",
+            [self::OTHER_PID]
+        );
+        $line = new ServiceLine('99213', '', 100.00, 70.0, 80.0, null, [new Adjustment('CO', '45', 30.00)], (string) self::OTHER_CHARGE);
+
+        $result = $this->post($this->claim([$line]));
+
+        $this->assertSame([], $result->issues);
+        $this->assertSame(self::PID, $result->pid);
+        $this->assertSame(70.0, $result->paymentsPosted);
+        $this->assertSame(30.0, $result->adjustmentsPosted);
     }
 
     public function testLineControlNumbersOfTheClaimsOwnChargesPost(): void
@@ -623,7 +653,7 @@ class ClaimPostingTest extends TestCase
         QueryUtils::sqlStatementThrowException('DELETE FROM billing WHERE pid = ?', [self::PID]);
         QueryUtils::sqlStatementThrowException('DELETE FROM billing WHERE pid = ?', [self::OTHER_PID]);
         QueryUtils::sqlStatementThrowException('DELETE FROM insurance_data WHERE pid = ?', [self::PID]);
-        QueryUtils::sqlStatementThrowException('DELETE FROM form_encounter WHERE pid = ?', [self::PID]);
+        QueryUtils::sqlStatementThrowException('DELETE FROM form_encounter WHERE pid IN (?, ?)', [self::PID, self::OTHER_PID]);
         QueryUtils::sqlStatementThrowException('DELETE FROM patient_data WHERE pid = ?', [self::PID]);
     }
 }

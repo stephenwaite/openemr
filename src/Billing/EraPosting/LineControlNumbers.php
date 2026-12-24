@@ -73,30 +73,50 @@ final class LineControlNumbers
     }
 
     /**
-     * Whether any of the numbers is a charge of another patient or encounter than the one
-     * the claim id named. Numbers that are not charges here decide nothing: a payer may
-     * return its own. Neither do the numbers 1 to 999: for a claim sent without line control
-     * numbers (before OpenEMR sent them, or on paper) a payer may return the claim's line
-     * counter, LX01, which runs from 1 and is some early patient's billing.id.
+     * Whether a line of the claim payment is a charge of another patient or encounter than
+     * the one the claim id named.
      *
-     * @param list<int> $lineControlNumbers normalized billing-id candidates above 999
+     * A payer may return a number of its own, above all for a claim sent before OpenEMR sent
+     * line control numbers, and it can happen to be some unrelated charge's billing.id. So a
+     * number counts only when the charge it names has the line's procedure code and the
+     * claim's date of service. Numbers that are not charges here decide nothing. Neither do
+     * the numbers 1 to 999: a payer may return the claim's line counter, LX01, which runs
+     * from 1 and is some early patient's billing.id.
      */
-    public static function nameAnotherClaim(array $lineControlNumbers, int $pid, int $encounter): bool
+    public static function nameAnotherClaim(ClaimPayment $claim, int $pid, int $encounter): bool
     {
-        if ($lineControlNumbers === []) {
+        $codes = [];
+        foreach ($claim->serviceLines as $line) {
+            $number = self::normalize($line->lineControlNumber);
+            if ($number !== null) {
+                $codes[$number][] = strtoupper($line->code);
+            }
+        }
+        if ($codes === []) {
             return false;
         }
         $rows = QueryUtils::fetchRecords(
-            'SELECT DISTINCT pid, encounter FROM billing WHERE id IN (' . implode(', ', array_fill(0, count($lineControlNumbers), '?')) . ')',
-            $lineControlNumbers
+            'SELECT b.id, b.pid, b.encounter, b.code, e.date FROM billing AS b '
+                . 'JOIN form_encounter AS e ON e.pid = b.pid AND e.encounter = b.encounter '
+                . 'WHERE b.id IN (' . implode(', ', array_fill(0, count($codes), '?')) . ')',
+            array_keys($codes)
         );
+        $serviceDay = $claim->serviceDay();
         foreach ($rows as $row) {
+            $id = $row['id'] ?? null;
             $rowPid = $row['pid'] ?? null;
             $rowEncounter = $row['encounter'] ?? null;
-            if (!is_numeric($rowPid) || !is_numeric($rowEncounter)) {
+            $code = $row['code'] ?? null;
+            $date = $row['date'] ?? null;
+            if (!is_numeric($id) || !is_numeric($rowPid) || !is_numeric($rowEncounter) || !is_string($code)) {
                 continue;
             }
-            if ((int) $rowPid !== $pid || (int) $rowEncounter !== $encounter) {
+            if ((int) $rowPid === $pid && (int) $rowEncounter === $encounter) {
+                continue;
+            }
+            // Without a date of service in the ERA the code alone decides.
+            $sameDay = $serviceDay === '' || (is_string($date) && substr($date, 0, 10) === $serviceDay);
+            if ($sameDay && in_array(strtoupper($code), $codes[(int) $id] ?? [], true)) {
                 return true;
             }
         }

@@ -554,7 +554,7 @@ final class ClaimPosting
         // The claim id names one patient and encounter; the line control numbers the payer
         // returned (the billing.id of each line) must not name another.
         $lineControlMismatch = !$notFound
-            && LineControlNumbers::nameAnotherClaim($claim->lineControlNumbers(), $pid, $encounter);
+            && LineControlNumbers::nameAnotherClaim($claim, $pid, $encounter);
         if ($lineControlMismatch) {
             $invoiceNumber = $claim->ourClaimId;
             $pid = 0;

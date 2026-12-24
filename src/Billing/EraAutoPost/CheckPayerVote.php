@@ -47,7 +47,7 @@ final class CheckPayerVote
                 continue;
             }
             // A claim whose lines are another patient's says nothing about this check's payer.
-            if (LineControlNumbers::nameAnotherClaim($claim->lineControlNumbers(), (int) $pid, (int) $encounter)) {
+            if (LineControlNumbers::nameAnotherClaim($claim, (int) $pid, (int) $encounter)) {
                 continue;
             }
             $serviceDate = ClaimPosting::parseDate($claim->serviceDate);

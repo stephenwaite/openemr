@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 namespace OpenEMR\Tests\Services\Billing\EraPosting;
 
+use OpenEMR\Billing\EraPosting\ClaimPayment;
 use OpenEMR\Billing\EraPosting\LineControlNumbers;
 use OpenEMR\Common\Database\QueryUtils;
 use PHPUnit\Framework\TestCase;
@@ -44,7 +45,7 @@ class LineControlNumbersTest extends TestCase
         // A line taken off the fee sheet after billing keeps its id.
         $removed = $this->addCharge(self::PID, self::ENC, false);
 
-        $this->assertFalse(LineControlNumbers::nameAnotherClaim([$first, $removed, $first], self::PID, self::ENC));
+        $this->assertFalse(LineControlNumbers::nameAnotherClaim(self::claim([$first, $removed, $first]), self::PID, self::ENC));
     }
 
     public function testAChargeOfAnotherPatientOrEncounterNamesAnotherClaim(): void
@@ -53,8 +54,37 @@ class LineControlNumbersTest extends TestCase
         $otherPatient = $this->addCharge(self::OTHER_PID, self::ENC, true);
         $otherEncounter = $this->addCharge(self::PID, self::ENC + 1, true);
 
-        $this->assertTrue(LineControlNumbers::nameAnotherClaim([$otherPatient], self::PID, self::ENC));
-        $this->assertTrue(LineControlNumbers::nameAnotherClaim([$own, $otherEncounter], self::PID, self::ENC));
+        $this->assertTrue(LineControlNumbers::nameAnotherClaim(self::claim([$otherPatient]), self::PID, self::ENC));
+        $this->assertTrue(LineControlNumbers::nameAnotherClaim(self::claim([$own, $otherEncounter]), self::PID, self::ENC));
+    }
+
+    /**
+     * A payer's own number can be an unrelated charge's id (seen on claims sent before line
+     * control numbers were): the code and the date of service tell it apart.
+     */
+    public function testAnUnrelatedChargeWithThePayersNumberDecidesNothing(): void
+    {
+        $charge = $this->addCharge(self::OTHER_PID, self::ENC, true);
+
+        $this->assertFalse(
+            LineControlNumbers::nameAnotherClaim(self::claim([$charge], code: '92060'), self::PID, self::ENC),
+            'same day, another code'
+        );
+        $this->assertFalse(
+            LineControlNumbers::nameAnotherClaim(self::claim([$charge], serviceDate: '20261028'), self::PID, self::ENC),
+            'same code, another day'
+        );
+        $this->assertTrue(LineControlNumbers::nameAnotherClaim(self::claim([$charge]), self::PID, self::ENC));
+    }
+
+    public function testWithoutADateOfServiceTheCodeDecides(): void
+    {
+        $charge = $this->addCharge(self::OTHER_PID, self::ENC, true);
+
+        $this->assertTrue(LineControlNumbers::nameAnotherClaim(self::claim([$charge], serviceDate: ''), self::PID, self::ENC));
+        $this->assertFalse(
+            LineControlNumbers::nameAnotherClaim(self::claim([$charge], code: '92060', serviceDate: ''), self::PID, self::ENC)
+        );
     }
 
     public function testANumberFromOneTo999IsTakenForTheLineCounterAndDecidesNothing(): void
@@ -69,16 +99,10 @@ class LineControlNumbersTest extends TestCase
             $low = $this->addCharge(self::OTHER_PID, self::ENC, true, 999);
         }
 
-        $lowCandidates = LineControlNumbers::fromEra([
-            'line_control_numbers' => [(string) $low, '1', '2', '0999'],
-        ]);
-        $this->assertFalse(LineControlNumbers::nameAnotherClaim($lowCandidates, self::PID, self::ENC));
+        $this->assertFalse(LineControlNumbers::nameAnotherClaim(self::claim([(string) $low, '1', '2', '0999']), self::PID, self::ENC));
 
         $high = $this->addCharge(self::OTHER_PID, self::ENC, true, 1000 + self::FIRST_CHARGE);
-        $highCandidates = LineControlNumbers::fromEra([
-            'line_control_numbers' => [(string) $low, (string) $high],
-        ]);
-        $this->assertTrue(LineControlNumbers::nameAnotherClaim($highCandidates, self::PID, self::ENC));
+        $this->assertTrue(LineControlNumbers::nameAnotherClaim(self::claim([(string) $low, (string) $high]), self::PID, self::ENC));
     }
 
     public function testCandidateListDropsLineCountersAndKeepsIdsAbove999(): void
@@ -87,7 +111,7 @@ class LineControlNumbersTest extends TestCase
         $candidates = LineControlNumbers::fromEra(['line_control_numbers' => ['1', '2', '0999', (string) $high]]);
 
         $this->assertSame([$high], $candidates);
-        $this->assertTrue(LineControlNumbers::nameAnotherClaim($candidates, self::PID, self::ENC));
+        $this->assertTrue(LineControlNumbers::nameAnotherClaim(self::claim(['1', '2', '0999', (string) $high]), self::PID, self::ENC));
     }
 
     public function testCandidateListNormalizesIntegerIdsAndDropsIntegerLineCounters(): void
@@ -100,10 +124,27 @@ class LineControlNumbersTest extends TestCase
 
     public function testNumbersThatAreNotChargesDecideNothing(): void
     {
-        $this->assertFalse(LineControlNumbers::nameAnotherClaim([], self::PID, self::ENC));
+        $this->assertFalse(LineControlNumbers::nameAnotherClaim(self::claim(['', 'A1B2', '12.5', '9999999999999999999999']), self::PID, self::ENC));
         $this->assertSame([], LineControlNumbers::fromEra([
             'line_control_numbers' => ['', 'A1B2', '12.5', '9999999999999999999999'],
         ]));
+    }
+
+    /**
+     * A claim payment with one line of the code for each number.
+     *
+     * @param list<int|string> $numbers
+     */
+    private static function claim(array $numbers, string $code = '99213', string $serviceDate = '20260915'): ClaimPayment
+    {
+        return ClaimPayment::fromParsedEra([
+            'our_claim_id' => self::PID . '-' . self::ENC,
+            'dos' => $serviceDate,
+            'svc' => array_map(
+                static fn(int|string $number): array => ['code' => $code, 'line_ctrl' => (string) $number],
+                $numbers
+            ),
+        ]);
     }
 
     /**
@@ -118,11 +159,17 @@ class LineControlNumbersTest extends TestCase
                 . "VALUES (?, '2026-09-15 00:00:00', 'CPT4', '99213', ?, 1, 1, 'Default', 1, ?, 'test', 1, ?, 100.00, 1, '')",
             [$id, $pid, $encounter, $active ? 1 : 0]
         );
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO form_encounter (pid, encounter, date) SELECT ?, ?, '2026-09-15 00:00:00' FROM DUAL "
+                . 'WHERE NOT EXISTS (SELECT 1 FROM form_encounter WHERE pid = ? AND encounter = ?)',
+            [$pid, $encounter, $pid, $encounter]
+        );
         return $id;
     }
 
     private function cleanUp(): void
     {
         QueryUtils::sqlStatementThrowException('DELETE FROM billing WHERE pid IN (?, ?)', [self::PID, self::OTHER_PID]);
+        QueryUtils::sqlStatementThrowException('DELETE FROM form_encounter WHERE pid IN (?, ?)', [self::PID, self::OTHER_PID]);
     }
 }
