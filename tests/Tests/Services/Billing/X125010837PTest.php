@@ -19,6 +19,7 @@ namespace OpenEMR\Tests\Services\Billing;
 use OpenEMR\Billing\X125010837P;
 use OpenEMR\Common\Database\QueryUtils;
 use OpenEMR\Core\OEGlobalsBag;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class X125010837PTest extends TestCase
@@ -248,12 +249,52 @@ class X125010837PTest extends TestCase
         );
         $this->assertContains('AMT*D*60.00', $loop2320);
         // 2430, right after the line's SVD: what the primary paid on the line, its write-off, and
-        // what is left to the patient (100.00 - 60.00 - 20.00, sent as coinsurance).
+        // what is left to the patient (100.00 - 60.00 - 20.00, not broken down, so sent as copay).
         $this->assertSame(
-            ['SVD*PP001*60.00*HC:99213**1', 'CAS*CO*45*20.00', 'CAS*PR*2*20.00', 'DTP*573*D8*20260915'],
+            ['SVD*PP001*60.00*HC:99213**1', 'CAS*CO*45*20.00', 'CAS*PR*3*20.00', 'DTP*573*D8*20260915'],
             $this->loopAfter($segments, 'SVD*', 4)
         );
         $this->assertCount(2, $this->elements($segments, 'CAS'), 'no CAS outside loop 2430');
+    }
+
+    #[DataProvider('patientResponsibilityNotes')]
+    public function testTheOtherPayersPatientResponsibilityKeepsItsReason(string $memo, string $cas): void
+    {
+        $this->postThePrimarysPayment();
+        $this->postANote(1, $memo, 0.0);
+
+        [$segments, $edicount] = $this->generate(self::SECONDARY);
+
+        $this->assertTransactionIsWellFormed($segments, $edicount);
+        $this->assertSame(
+            ['SVD*PP001*60.00*HC:99213**1', 'CAS*CO*45*20.00', $cas, 'DTP*573*D8*20260915'],
+            $this->loopAfter($segments, 'SVD*', 4)
+        );
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     *
+     * @codeCoverageIgnore Data providers run before coverage instrumentation starts.
+     */
+    public static function patientResponsibilityNotes(): array
+    {
+        return [
+            'copay' => ['Ins1 copay: 20.00', 'CAS*PR*3*20.00'],
+            'coinsurance' => ['Ins1 coins: 20.00', 'CAS*PR*2*20.00'],
+            'deductible' => ['Ins1 dedbl: 20.00', 'CAS*PR*1*20.00'],
+        ];
+    }
+
+    public function testAnotherLevelsAdjustmentIsNotReportedAsThePrimarys(): void
+    {
+        $this->postThePrimarysPayment();
+        $this->postANote(2, 'Adjust code 97', 5.00);
+
+        [$segments, $edicount] = $this->generate(self::SECONDARY);
+
+        $this->assertTransactionIsWellFormed($segments, $edicount);
+        $this->assertSame([], array_values(array_filter($segments, static fn(string $s): bool => str_starts_with($s, 'CAS*CO*97'))));
     }
 
     public function testAMedicareSecondaryClaimWithoutItsTypeIsLogged(): void
@@ -709,6 +750,16 @@ class X125010837PTest extends TestCase
             "VALUES (?, ?, 1, 'CPT4', '99213', '', 1, NOW(), 1, ?, 60.00, 0, '', 'IPP', '2026-09-15'), " .
             "(?, ?, 2, 'CPT4', '99213', '', 1, NOW(), 1, ?, 0, 20.00, 'Ins1 adjust code 45', '', '2026-09-15')",
             [self::PID, self::ENC, self::SESSION, self::PID, self::ENC, self::SESSION]
+        );
+    }
+
+    private function postANote(int $level, string $memo, float $adjustment): void
+    {
+        QueryUtils::sqlStatementThrowException(
+            "INSERT INTO ar_activity (pid, encounter, sequence_no, code_type, code, modifier, payer_type, post_time, " .
+            "post_user, session_id, pay_amount, adj_amount, memo, account_code, post_date) " .
+            "VALUES (?, ?, 3, 'CPT4', '99213', '', ?, NOW(), 1, ?, 0, ?, ?, '', '2026-09-15')",
+            [self::PID, self::ENC, $level, self::SESSION, $adjustment, $memo]
         );
     }
 

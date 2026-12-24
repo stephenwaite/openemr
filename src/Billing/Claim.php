@@ -393,7 +393,7 @@ class Claim
      *
      * @return list<
      *   array{string, 'CO', non-empty-string, string}
-     *   |array{non-falsy-string, 'PR', '1'|'2', string, mixed}
+     *   |array{non-falsy-string, 'PR', '1'|'2'|'3', string, mixed}
      * >
      */
     public function payerAdjustments($ins, $code = 'Claim'): array
@@ -426,6 +426,8 @@ class Claim
             $date = '';
             $deductible  = 0;
             $coinsurance = 0;
+            $copay       = 0;
+            $msp         = null;
             $inslabel = ($this->payerSequence($ins) == 'S') ? 'Ins2' : 'Ins1';
             $insnumber = substr($inslabel, 3);
 
@@ -461,7 +463,13 @@ class Claim
                     $date = $tmp;
                 }
 
-                if ($tmp && (($value['pmt'] ?? null) == 0)) { // not original charge and not a payment
+                // not original charge, not a payment, and posted at this payer's level
+                if (
+                    $tmp
+                    && (($value['pmt'] ?? null) == 0)
+                    && is_numeric($value['plv'] ?? null)
+                    && (int) $value['plv'] === (int) $insnumber
+                ) {
                     $rsn = $value['rsn'];
                     $chg = 0 - $value['chg']; // adjustments are negative charges
 
@@ -477,7 +485,7 @@ class Claim
                         $deductible = $ptresp; // from manual post
                         continue;
                     } elseif (preg_match("/copay: (\S+)/i", (string) $rsn, $tmp) && !$chg) {
-                        $coinsurance = $tmp[1]; // from 835 as of 6/2007
+                        $copay = $tmp[1]; // from 835 as of 6/2007
                         continue;
                     } elseif (preg_match("/coins: (\S+)/i", (string) $rsn, $tmp) && !$chg) {
                         $coinsurance = $tmp[1]; // from 835 and manual post as of 6/2007
@@ -531,28 +539,15 @@ class Claim
                 $deductible  = $ptresp;
             }
 
-            // Find out if this payer paid anything at all on this claim.  This will
-            // help us allocate any unknown patient responsibility amounts.
-            $thispaidanything = 0;
-            foreach ($this->invoice as $codeval) {
-                foreach ($codeval['dtl'] as $value) {
-                    // plv exists to indicate the payer level.
-                    if (isset($value['plv']) && $value['plv'] == $insnumber) {
-                        $thispaidanything += $value['pmt'];
-                    }
-                }
-            }
-
-            // Allocate any unknown patient responsibility by guessing if the
-            // deductible has been satisfied.
-            if ($thispaidanything) {
-                $coinsurance = $ptresp - $deductible;
-            } else {
-                $deductible = $ptresp - $coinsurance;
+            // Patient responsibility the payer didn't break down is reported as
+            // copay rather than guessed into deductible or coinsurance.
+            if ($coinsurance == 0 && $deductible == 0 && $copay == 0 && $ptresp != 0) {
+                $copay = $ptresp;
             }
 
             $deductible  = sprintf('%.2f', $deductible);
             $coinsurance = sprintf('%.2f', $coinsurance);
+            $copay       = sprintf('%.2f', is_numeric($copay) ? (float) $copay : 0.0);
 
             if ($date && $deductible != 0) {
                 $aadj[] = [$date, 'PR', '1', $deductible, $msp];
@@ -560,6 +555,10 @@ class Claim
 
             if ($date && $coinsurance != 0) {
                 $aadj[] = [$date, 'PR', '2', $coinsurance, $msp];
+            }
+
+            if ($date && $copay != 0) {
+                $aadj[] = [$date, 'PR', '3', $copay, $msp];
             }
         } // end if
 
