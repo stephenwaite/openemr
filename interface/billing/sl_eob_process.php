@@ -576,6 +576,8 @@ function eob_process_era_callback(array &$out): void
         $claimLevel = (int) substr($inslabel, 3);
         $pendedCodes = [];
         $answeredCodes = [];
+        $skippedLines = 0;
+        $otherLines = 0;
 
         // create array of cpts and mods for complex matching
         $codes_arr_keys = array_keys($codes);
@@ -613,6 +615,19 @@ function eob_process_era_callback(array &$out): void
                 $prev = $codes[$codekey] ?? '';
             }
             $codetype = ''; //will hold code type, if exists
+
+            if (!$prev && is_array($svc) && EraCheckPosting::isZeroLine($svc)) {
+                // A reporting code (e.g. a quality measure G-code) billed at 0.00. The invoice
+                // leaves out lines without a fee, so the code is missing there though it was
+                // billed; there is nothing to post for it, and no reason to refuse the claim.
+                $skippedCode = is_string($codekey) ? $codekey : '';
+                echo getMessageLine($bgcolor, 'infdetail', "$skippedCode has no charge; nothing to post");
+                // It still answers the line if an earlier CLP pended it.
+                $answeredCodes[] = $skippedCode;
+                $skippedLines++;
+                continue;
+            }
+            $otherLines++;
 
             // This reports detail lines already on file for this service item.
             if ($prev) {
@@ -839,6 +854,7 @@ function eob_process_era_callback(array &$out): void
         // reported by the invoice error path. A CLP in error posted nothing, so its
         // lines don't settle anything.
         $hasClaimIdentity = $claimPid > 0 && $claimEncounter > 0;
+        $pendedBefore = $hasClaimIdentity ? $eraRun->pendedLineCount($claimPid, $claimEncounter, $claimLevel) : 0;
         if ($hasClaimIdentity) {
             $eraRun->recordClaimPayment($claimPid, $claimEncounter, $claimLevel, $pendedCodes, $error ? [] : $answeredCodes);
         }
@@ -846,7 +862,14 @@ function eob_process_era_callback(array &$out): void
         // Report any existing service items not mentioned in the ERA, and
         // determine if any of them are still missing an insurance response
         // (if so, then insurance is not yet done with the claim).
-        $insurance_done = true;
+        // A claim of only lines without a charge posts nothing, so nothing on file would show
+        // it was posted: leave its level alone, or each re-post would queue the secondary
+        // again. Unless it settles a line pended earlier in this run.
+        $nothingToPost = $skippedLines > 0 && $otherLines === 0 && $pendedBefore === 0;
+        if ($nothingToPost && !$error) {
+            echo getMessageLine($bgcolor, 'errdetail', "$inslabel left as it is: no line of this claim has a charge to post");
+        }
+        $insurance_done = !$nothingToPost;
         foreach ($codes as $code => $prev) {
             $oldDetails = iterator_to_array(getOldDetail(
                 prev: $prev,

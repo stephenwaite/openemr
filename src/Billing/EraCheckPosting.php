@@ -117,6 +117,31 @@ final class EraCheckPosting
         return array_sum($this->pendedLines[self::claimLevel($pid, $encounter, $level)] ?? []);
     }
 
+    /**
+     * Whether a parsed service line has no charge, payment or adjustment amount. A line
+     * the payer pended (adjustment reason 133) isn't one: it still waits for an answer.
+     *
+     * @param array<mixed> $svc a service line from ParseERA
+     */
+    public static function isZeroLine(array $svc): bool
+    {
+        if (!self::isZero($svc['chg'] ?? 0.0) || !self::isZero($svc['paid'] ?? 0.0)) {
+            return false;
+        }
+        $adjustments = $svc['adj'] ?? [];
+        foreach (is_array($adjustments) ? $adjustments : [] as $adj) {
+            if (is_array($adj) && (!self::isZero($adj['amount'] ?? 0.0) || ($adj['reason_code'] ?? '') === '133')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static function isZero(mixed $amount): bool
+    {
+        return is_numeric($amount) && (float) $amount === 0.0;
+    }
+
     private static function claimLevel(int $pid, int $encounter, int $level): string
     {
         return $pid . '-' . $encounter . '-' . $level;

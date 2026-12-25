@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace OpenEMR\Tests\Isolated\Billing;
 
 use OpenEMR\Billing\EraCheckPosting;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
@@ -79,6 +80,35 @@ final class EraCheckPostingTest extends TestCase
         $this->assertSame(0, $run->pendedLineCount(5, 501, 1), 'Another level');
         $this->assertSame(0, $run->pendedLineCount(5, 502, 2), 'Another encounter');
         $this->assertSame(1, $run->pendedLineCount(5, 501, 2));
+    }
+
+    /**
+     * @param array<string, mixed> $svc
+     */
+    #[Test]
+    #[DataProvider('serviceLines')]
+    public function aZeroLineHasNoAmountAndIsNotPended(array $svc, bool $expected): void
+    {
+        $this->assertSame($expected, EraCheckPosting::isZeroLine($svc));
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, bool}>
+     *
+     * @codeCoverageIgnore Data providers run before coverage starts.
+     */
+    public static function serviceLines(): array
+    {
+        $line = static fn(float $chg, float $paid, array $adj = []): array => ['code' => 'G9551', 'mod' => '', 'chg' => $chg, 'paid' => $paid, 'adj' => $adj];
+        $adj = static fn(string $reason, float $amount): array => ['group_code' => 'CO', 'reason_code' => $reason, 'amount' => $amount];
+        return [
+            'no adjustment' => [$line(0.0, 0.0), true],
+            'an adjustment of 0.00' => [$line(0.0, 0.0, [$adj('246', 0.0)]), true],
+            'a charge' => [$line(90.0, 0.0), false],
+            'a payment' => [$line(0.0, 5.0), false],
+            'an adjustment amount' => [$line(0.0, 0.0, [$adj('246', 0.0), $adj('45', 5.0)]), false],
+            'pended' => [$line(0.0, 0.0, [$adj('133', 0.0)]), false],
+        ];
     }
 
     #[Test]
