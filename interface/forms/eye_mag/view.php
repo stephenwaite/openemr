@@ -23,6 +23,7 @@ use OpenEMR\Common\Session\SessionWrapperFactory;
 use OpenEMR\Core\Header;
 use OpenEMR\Core\OEGlobalsBag;
 use OpenEMR\Forms\EyeMag\VisitDocumentTask;
+use OpenEMR\Forms\EyeMag\VisitFax;
 
 require_once(__DIR__ . "/../../globals.php");
 require_once(OEGlobalsBag::getInstance()->getSrcDir() . "/FeeSheetHtml.class.php");
@@ -4236,7 +4237,7 @@ if ($refresh !== null && $refresh !== 'fullscreen') {
                                                             <span id='pcp_fax_info'>
                                                                  <a onclick="openNewForm('<?php echo OEGlobalsBag::getInstance()->getWebRoot(); ?>/controller.php?document&view&patient_id=<?php echo attr($pid); ?>&doc_id=<?php echo attr($FAX_PCP['DOC_ID']); ?>', 'PCP: Fax Report');"
                                                                     href='JavaScript:void(0);'
-                                                                    title='<?php echo xla('View the Summary Report sent via Fax Server on') . "\t " . attr($FAX_PCP['COMPLETED_DATE']); ?>'>
+                                                                    title='<?php echo attr(VisitFax::linkTitle($FAX_PCP)); ?>'>
                                                                   <i class='far fa-file-pdf fa-fw'></i></a>
                                                                   <i class='fas fa-redo fa-fw'
                                                                      title='<?php echo xla("Click to Re-Send this fax"); ?>'
@@ -4264,7 +4265,7 @@ if ($refresh !== null && $refresh !== 'fullscreen') {
                                                              <span id='ref_fax_info'>
                                                                  <a onclick="openNewForm('<?php echo OEGlobalsBag::getInstance()->getWebRoot(); ?>/controller.php?document&view&patient_id=<?php echo attr($pid); ?>&doc_id=<?php echo attr($FAX_REF['DOC_ID']); ?>', 'Refer: Fax Report');"
                                                                     href='JavaScript:void(0);'
-                                                                    title='<?php echo xla('View the Summary Report sent via Fax Server on') . "\t " . attr($FAX_REF['COMPLETED_DATE']); ?>'>
+                                                                    title='<?php echo attr(VisitFax::linkTitle($FAX_REF)); ?>'>
                                                                   <i class='far fa-file-pdf fa-fw'></i></a>
                                                                   <i class='fas fa-redo fa-fw'
                                                                      title='<?php echo xla("Click to Re-Send this fax"); ?>'
