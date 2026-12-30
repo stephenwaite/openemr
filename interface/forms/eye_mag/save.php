@@ -49,6 +49,7 @@ use OpenEMR\Forms\EyeMag\FeeSheetLine;
 use OpenEMR\Forms\EyeMag\ImpPlanStore;
 use OpenEMR\Forms\EyeMag\PmsfhPanel;
 use OpenEMR\Forms\EyeMag\SqlFragment;
+use OpenEMR\Forms\EyeMag\VisitDocumentTask;
 use OpenEMR\Forms\EyeMag\Zone;
 use OpenEMR\Pdf\Config_Mpdf;
 use OpenEMR\Services\PatientIssuesService;
@@ -525,9 +526,8 @@ if (($_REQUEST["mode"]  ?? '') == "new") {
             $DOCS['pcp']['fax']     = $DOC1['fax'];
             $DOCS['pcp']['phone']   = $DOC1['phonew1'];
             // does the fax already exist?
-            $query = "SELECT * FROM form_taskman WHERE TO_ID=? AND PATIENT_ID=? AND ENC_ID=?";
-            $FAX_PCP = sqlQuery($query, [$_REQUEST['pcp'], $pid, $encounter]);
-            if ($FAX_PCP['ID']) { //it is here already, make them print and manually fax it.  Show icon
+            $FAX_PCP = VisitDocumentTask::findFax($request->request->all()['pcp'] ?? null, $pid, $encounter);
+            if ($FAX_PCP !== null) { // it is here already, make them print and manually fax it.  Show icon
                 $DOCS['pcp']['fax_info'] = "&nbsp;&nbsp;
                                             <span id='status_Fax_pcp'>
                                                 <a href='" . $webRoot . "/controller.php?document&view&patient_id=" . $pid . "&doc_id=" . $FAX_PCP['DOC_ID'] . "'
@@ -564,9 +564,8 @@ if (($_REQUEST["mode"]  ?? '') == "new") {
             $DOCS['ref']['phone'] = $DOC2['phonew1'];
 
             // does the fax already exist?
-            $query = "SELECT * FROM form_taskman WHERE TO_ID=? AND PATIENT_ID=? AND ENC_ID=?";
-            $FAX_REF = sqlQuery($query, [$_REQUEST['rDOC'], $pid, $encounter]);
-            if ($FAX_REF['ID'] > '') { //it is here already, make them print and manually fax it.  Show icon
+            $FAX_REF = VisitDocumentTask::findFax($request->request->all()['rDOC'] ?? null, $pid, $encounter);
+            if ($FAX_REF !== null) { // it is here already, make them print and manually fax it.  Show icon
                 $DOCS['ref']['fax_info'] = "&nbsp;&nbsp;
                                             <span id='status_Fax_ref'>
                                                 <a href='" . $webRoot . "/controller.php?document&view&patient_id=" . $pid . "&doc_id=" . $FAX_REF['DOC_ID'] . "'
