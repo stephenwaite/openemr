@@ -18,6 +18,7 @@
 
 namespace OpenEMR\Billing;
 
+use OpenEMR\BC\ServiceContainer;
 use OpenEMR\Billing\Claim;
 use OpenEMR\Billing\X12\LineProvider;
 use OpenEMR\Billing\X12\X12Amount;
@@ -52,7 +53,8 @@ class X125010837P
         &$patSegmentCount = 0,
         ?string $payerId = null
     ) {
-        $today = time();
+        $now = ServiceContainer::getClock()->now();
+        $today = $now->getTimestamp();
         $out = '';
         $claim = new Claim($pid, $encounter, $x12_partner, $payerId);
         $rulesEvent = new Claim837PRulesEvent($claim);
@@ -64,7 +66,7 @@ class X125010837P
         $log .= $claim->patientFirstName() . ' ' .
         $claim->patientMiddleName() . ' ' .
         $claim->patientLastName() . ' on ' .
-        date('Y-m-d H:i', $today) . ".\n";
+        ClaimLogTime::format($now) . ".\n";
 
         $out .= "ISA" .
             "*" . $claim->x12gsisa01() .
