@@ -54,4 +54,29 @@ final readonly class SftpChargeFileFetcher implements ChargeFileFetcher
             }
         }
     }
+
+    public function list(): ?array
+    {
+        $sftp = new SFTP($this->settings->host, $this->settings->port, self::TIMEOUT_SECONDS);
+        try {
+            if (!$sftp->login($this->settings->username, $this->settings->password)) {
+                return null;
+            }
+            $listing = $sftp->rawlist($this->settings->remotePath('') ?: '.');
+            if (!is_array($listing)) {
+                return null;
+            }
+            $files = [];
+            foreach ($listing as $name => $attributes) {
+                $written = is_array($attributes) ? ($attributes['mtime'] ?? null) : null;
+                $files[(string) $name] = is_int($written) ? $written : null;
+            }
+            return $files;
+        } catch (\RuntimeException) {
+            // phpseclib's connection, timeout and closed-connection errors
+            return null;
+        } finally {
+            $sftp->disconnect();
+        }
+    }
 }

@@ -18,4 +18,11 @@ interface ChargeFileFetcher
 {
     /** Copies the remote file $fileName to $localPath; $localPath is left alone unless it was fetched whole. */
     public function fetch(string $fileName, string $localPath): FetchOutcome;
+
+    /**
+     * The files in the remote folder, name => time written (null when the server doesn't say).
+     *
+     * @return ?array<string, ?int> null when the folder can't be listed
+     */
+    public function list(): ?array;
 }

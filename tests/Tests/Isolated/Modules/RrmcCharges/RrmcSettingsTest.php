@@ -132,4 +132,15 @@ final class RrmcSettingsTest extends TestCase
         $this->assertSame('/var/www/openemr/sites/1600/documents/oe-module-rrmc-charges/ordfiles/', $settings->ordFileDirectory());
         $this->assertSame('/var/www/openemr/sites/1600/documents/oe-module-rrmc-charges/errors/', $settings->errorFileDirectory());
     }
+
+    #[Test]
+    public function chargeFileDayReadsOnlyThisSitesChargeFileNames(): void
+    {
+        $settings = $this->settings([]);
+
+        $this->assertSame('2026-12-20', $settings->chargeFileDay('radb_eisemannbilling261220.txt')?->format('Y-m-d'));
+        foreach (['radb_radiologyfile261220.txt', 'radb_eisemannbilling261320.txt', 'radb_eisemannbilling261220.txt.old', 'radb_eisemannbilling.txt', '.', '..'] as $other) {
+            $this->assertNull($settings->chargeFileDay($other), $other);
+        }
+    }
 }

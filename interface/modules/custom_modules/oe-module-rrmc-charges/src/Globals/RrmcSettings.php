@@ -75,8 +75,24 @@ final readonly class RrmcSettings
     /** The name of the day's charge file on RRMC's server: prefix (blank: radb_eisemannbilling), YYMMDD, .txt. */
     public function chargeFileName(\DateTimeImmutable $day): string
     {
+        return $this->chargeFilePrefix() . $day->format('ymd') . '.txt';
+    }
+
+    /** The day in a charge file's name, or null when it isn't one of this site's charge files. */
+    public function chargeFileDay(string $fileName): ?\DateTimeImmutable
+    {
+        $prefix = $this->chargeFilePrefix();
+        if (!str_starts_with($fileName, $prefix)) {
+            return null;
+        }
+        $day = \DateTimeImmutable::createFromFormat('!ymd', substr($fileName, strlen($prefix), 6));
+        return $day !== false && $this->chargeFileName($day) === $fileName ? $day : null;
+    }
+
+    private function chargeFilePrefix(): string
+    {
         $prefix = trim($this->globals->getString(RrmcGlobals::CHARGE_FILE_PREFIX));
-        return ($prefix === '' ? self::DEFAULT_CHARGE_FILE_PREFIX : $prefix) . $day->format('ymd') . '.txt';
+        return $prefix === '' ? self::DEFAULT_CHARGE_FILE_PREFIX : $prefix;
     }
 
     public function debug(): bool

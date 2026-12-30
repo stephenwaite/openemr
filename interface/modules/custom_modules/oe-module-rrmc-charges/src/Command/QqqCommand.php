@@ -22,6 +22,8 @@ namespace Cmsvt\OpenEMR\Modules\RrmcCharges\Command;
 use Cmsvt\OpenEMR\Modules\RrmcCharges\ChargeFile\ChargeFileException;
 use Cmsvt\OpenEMR\Modules\RrmcCharges\ChargeFile\ChargeFileReader;
 use Cmsvt\OpenEMR\Modules\RrmcCharges\ChargeFile\FetchOutcome;
+use Cmsvt\OpenEMR\Modules\RrmcCharges\ChargeFile\RemoteChargeFile;
+use Cmsvt\OpenEMR\Modules\RrmcCharges\ChargeFile\RemoteChargeFiles;
 use Cmsvt\OpenEMR\Modules\RrmcCharges\ChargeFile\SftpChargeFileFetcher;
 use Cmsvt\OpenEMR\Modules\RrmcCharges\Globals\RrmcSettings;
 use Cmsvt\OpenEMR\Modules\RrmcCharges\Lookup\HospFilePayerDirectory;
@@ -40,6 +42,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 final class QqqCommand extends Command
 {
     private const MAX_FETCH_TRIES = 5;
+    private const FILES_SHOWN = 6;
 
     protected function configure(): void
     {
@@ -50,7 +53,7 @@ final class QqqCommand extends Command
             ->addUsage('--site=1600 --date=102026')
             ->addOption('site', null, InputOption::VALUE_REQUIRED, 'Name of site', 'default')
             ->addOption('file', 'f', InputOption::VALUE_REQUIRED, 'A charge file already here (in the charges folder, or a path); nothing is fetched')
-            ->addOption('date', 'd', InputOption::VALUE_REQUIRED, 'Day of the charge file to fetch, MMDDYY; asked when not given');
+            ->addOption('date', 'd', InputOption::VALUE_REQUIRED, 'Day in the name of the charge file to fetch, MMDDYY; when not given, the files on the server are listed and the next one suggested');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -123,10 +126,12 @@ final class QqqCommand extends Command
             $io->error('The date must be MMDDYY.');
             return null;
         }
+        $fetcher = new SftpChargeFileFetcher($sftp);
         if ($day === null) {
+            $suggested = $this->suggest($io, $settings, $fetcher->list(), $today->getTimezone());
             $answer = $io->ask(
                 'What day would you like from ' . $sftp->host . '? MMDDYY format please, thank you.',
-                $today->format('mdy'),
+                ($suggested ?? $today)->format('mdy'),
                 static fn(mixed $value): \DateTimeImmutable => (is_string($value) ? self::day($value) : null)
                     ?? throw new \RuntimeException('You must type a valid date in the format MMDDYY')
             );
@@ -146,7 +151,6 @@ final class QqqCommand extends Command
         if (is_file($path) && !$io->confirm('Local file ' . $name . ' already exists. Do you wish to fetch it again?', false)) {
             return $path;
         }
-        $fetcher = new SftpChargeFileFetcher($sftp);
         for ($try = 1; $try <= self::MAX_FETCH_TRIES; $try++) {
             $outcome = $fetcher->fetch($name, $path);
             switch ($outcome) {
@@ -169,6 +173,47 @@ final class QqqCommand extends Command
         }
         $io->error('Maximum attempts to retrieve remote file exceeded. Check connection settings and rerun the script');
         return null;
+    }
+
+    /**
+     * Shows the newest charge files on the server and says which day to suggest; null when there are none to go by.
+     *
+     * @param ?array<string, ?int> $listing name => time written, from the fetcher
+     */
+    private function suggest(SymfonyStyle $io, RrmcSettings $settings, ?array $listing, \DateTimeZone $zone): ?\DateTimeImmutable
+    {
+        if ($listing === null) {
+            $io->warning('Could not list the files on the SFTP server.');
+            return null;
+        }
+        $found = [];
+        foreach ($listing as $name => $written) {
+            $day = $settings->chargeFileDay($name);
+            if ($day !== null) {
+                $found[] = new RemoteChargeFile(
+                    $name,
+                    $day,
+                    $written === null ? null : (new \DateTimeImmutable('@' . $written))->setTimezone($zone),
+                    is_file($settings->chargeFileDirectory() . $name)
+                );
+            }
+        }
+        $files = new RemoteChargeFiles($found);
+        $suggested = $files->suggested();
+        if ($suggested === null) {
+            $io->warning('No charge files on the SFTP server.');
+            return null;
+        }
+        $io->table(['Day', 'File on the server', 'Written', 'Fetched'], array_map(static fn(RemoteChargeFile $file): array => [
+            $file->day->format('mdy'),
+            $file->name,
+            $file->written?->format('m/d/Y') ?? '',
+            $file->fetched ? 'yes' : 'no',
+        ], $files->newest(self::FILES_SHOWN)));
+        if ($suggested->fetched) {
+            $io->note('The newest file has been fetched already.');
+        }
+        return $suggested->day;
     }
 
     private static function day(string $mmddyy): ?\DateTimeImmutable

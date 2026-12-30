@@ -75,7 +75,7 @@ The port is in progress. Done so far:
   changes nothing; the file is touched so step 3 takes it as the newest.
 
   ```sh
-  php bin/console cmsvt:qqq --site=1600                  # asks for the day (MMDDYY), default today
+  php bin/console cmsvt:qqq --site=1600                  # lists RRMC's newest files, asks for the day (MMDDYY) and suggests the next one not fetched
   php bin/console cmsvt:qqq --site=1600 --date=102026
   php bin/console cmsvt:qqq --site=1600 --file=radb_eisemannbilling261020.txt
   ```
