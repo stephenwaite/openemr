@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Cmsvt\OpenEMR\Modules\GiffordCharges;
 
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\GiffordClaimRules;
+use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\NightlyClaimHolds;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Billing\PostedLineReferrers;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\DxListsExportCommand;
 use Cmsvt\OpenEMR\Modules\GiffordCharges\Command\DxListsImportCommand;
@@ -69,6 +70,10 @@ final readonly class Bootstrap
                 $event->setCommand(DxListsImportCommand::class, new DxListsImportCommand());
                 $event->setCommand(DxListsExportCommand::class, new DxListsExportCommand());
             }
+        );
+        $this->eventDispatcher->addListener(
+            NightlyClaimHolds::EVENT_NAME,
+            (new NightlyClaimHolds())->apply(...)
         );
         $globals = $this->globals;
         // One for the whole request, so a batch of claims shares its lookups.

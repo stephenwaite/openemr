@@ -63,6 +63,28 @@ php bin/console cmsvt:procfile-import --site=2400 --file=/tmp/wste --dry-run
 php bin/console cmsvt:procfile-import --site=2400 --file=/tmp/wste
 ```
 
+### `cmsvt:claims`
+
+Counts the claims ready to send, one line per X12 partner, and the claims held,
+by reason. It only reads: nothing is sent or marked billed.
+
+- The list is what the Billing Manager shows as Unbilled for all dates.
+- A claim goes to the payer the Billing Manager preselects: the first one in
+  effect on the date of service that has not finished with the visit.
+- "resent" counts claims that went out before and were reopened.
+- Held: no procedure line, a line without a diagnosis or authorization, a visit
+  billed in part, no insurance or no payer left, a payer without an X12 partner,
+  and secondaries, which may have crossed over.
+- Other modules add their own reasons by listening for `ClaimHoldsEvent`; the
+  Gifford module does. It can't see charge files that aren't loaded yet.
+- `--through` stops at a date of service. `--list` prints each held claim's
+  patient and encounter numbers, so keep that output on the server.
+
+```sh
+php bin/console cmsvt:claims --site=2400
+php bin/console cmsvt:claims --site=2400 --through=2026-11-30 --list
+```
+
 ## Reports
 
 ### Press Ganey survey export

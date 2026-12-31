@@ -22,6 +22,7 @@ use Cmsvt\OpenEMR\Modules\Customizations\Billing\EraAdjustmentPolicy;
 use Cmsvt\OpenEMR\Modules\Customizations\Command\CheckVtMedicaidPortalCommand;
 use Cmsvt\OpenEMR\Modules\Customizations\Command\ImportProcFileCommand;
 use Cmsvt\OpenEMR\Modules\Customizations\Command\IncreaseFeesCommand;
+use Cmsvt\OpenEMR\Modules\Customizations\Command\NightlyClaimsCommand;
 use Cmsvt\OpenEMR\Modules\Customizations\Command\UpdateX12SftpPasswordCommand;
 use Cmsvt\OpenEMR\Modules\Customizations\Eligibility\EligibilityProviderOverride;
 use Cmsvt\OpenEMR\Modules\Customizations\Encounter\EncounterFormLabels;
@@ -143,5 +144,6 @@ final readonly class Bootstrap
         $event->setCommand(IncreaseFeesCommand::class, new IncreaseFeesCommand());
         $event->setCommand(ImportProcFileCommand::class, new ImportProcFileCommand());
         $event->setCommand(CheckVtMedicaidPortalCommand::class, new CheckVtMedicaidPortalCommand());
+        $event->setCommand(NightlyClaimsCommand::class, new NightlyClaimsCommand($this->eventDispatcher));
     }
 }
