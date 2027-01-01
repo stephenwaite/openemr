@@ -53,14 +53,28 @@ $requestQuery = CurrentRequest::get()->query;
 $formId = max(0, $requestQuery->getInt('id'));
 $formDir = $requestQuery->getString('formname');
 
-$sessionPid = PatientSessionUtil::getPid();
+$accessPid = PatientSessionUtil::getPid();
+$accessEncounter = null;
 $sensitivityEncounterId = EncounterSessionUtil::getEncounter();
+
+// The Billing Manager opens Misc Billing Options for a claim whose patient is
+// often not the open chart, and the form switches to it when it loads. Check
+// the request against the link's patient and encounter.
+$billingLink = EncounterFormAccess::billingLinkTarget($requestQuery, $formDir);
+if ($billingLink !== null) {
+    $accessPid = $billingLink['pid'];
+    $accessEncounter = $billingLink['encounter'];
+    $sensitivityEncounterId = $billingLink['encounter'];
+}
 
 if ($formId > 0) {
     $formOwner = EncounterFormAccess::fetchFormOwner($formId, $formDir);
-    if ($formOwner === null || !EncounterFormAccess::isFormOwnedBySession($formOwner['pid'], $sessionPid)) {
+    if (
+        $formOwner === null
+        || !EncounterFormAccess::isFormOwnedBySession($formOwner['pid'], $accessPid, $formOwner['encounter'], $accessEncounter)
+    ) {
         AccessDeniedHelper::deny(
-            sprintf('Form %d/%s not accessible by session pid %d', $formId, $formDir, $sessionPid),
+            sprintf('Form %d/%s not accessible by pid %d', $formId, $formDir, $accessPid),
             'security-access',
             Response::HTTP_NOT_FOUND,
         );
@@ -69,13 +83,13 @@ if ($formId > 0) {
 }
 
 if ($sensitivityEncounterId > 0) {
-    $sensitivity = (new EncounterService())->getSensitivity($sessionPid, $sensitivityEncounterId);
+    $sensitivity = (new EncounterService())->getSensitivity($accessPid, $sensitivityEncounterId);
     if ($sensitivity !== null && $sensitivity !== '' && !AclMain::aclCheckCore('sensitivities', $sensitivity)) {
         AccessDeniedHelper::denyWithTemplate('Not authorized to view encounter form.', 'Not authorized');
     }
 }
 
-$pid = $sessionPid;
+$pid = $accessPid;
 $encounter = $sensitivityEncounterId;
 
 $formLocator = new FormLocator();

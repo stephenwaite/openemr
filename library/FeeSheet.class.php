@@ -33,6 +33,8 @@ require_once(__DIR__ . "/options.inc.php");
 require_once(__DIR__ . "/appointment_status.inc.php");
 
 use OpenEMR\Billing\BillingUtilities;
+use OpenEMR\Billing\FeeSheetBillingLine;
+use OpenEMR\Billing\HcpcsDrugDefaults;
 use OpenEMR\Common\Acl\AclMain;
 use OpenEMR\Common\Logging\EventAuditLogger;
 use OpenEMR\Common\Session\SessionWrapperFactory;
@@ -62,13 +64,7 @@ class FeeSheet
     public $payer_id;
 
   // Possible units of measure for NDC drug quantities.
-    public $ndc_uom_choices = [
-    'ML' => 'ML',
-    'GR' => 'Grams',
-    'ME' => 'Milligrams',
-    'F2' => 'I.U.',
-    'UN' => 'Units'
-    ];
+    public $ndc_uom_choices = HcpcsDrugDefaults::NDC_UOM_CHOICES;
 
   // Set by checkRelatedForContraception():
     public $line_contra_code     = '';
@@ -456,6 +452,7 @@ class FeeSheet
         $justify     = $args['justify'] ?? '';
         $notecodes   = $args['notecodes'] ?? '';
         $fee         = isset($args['fee']) ? (0 + $args['fee']) : 0;
+        $fee_is_unit_price = false;
         // Price level should be unset only if adding a new line item.
         $pricelevel  = $args['pricelevel'] ?? $this->patient_pricelevel;
         $del         = !empty($args['del']);
@@ -500,6 +497,7 @@ class FeeSheet
 
             if (!isset($args['fee'])) {
                 // Fees come from the prices table now.
+                $fee_is_unit_price = true;
                 $query = "SELECT pr_price, lo.option_id AS pr_level, lo.notes FROM list_options lo " .
                     " LEFT OUTER JOIN prices p ON lo.option_id=p.pr_level AND pr_id = ? AND pr_selector = '' " .
                     " WHERE lo.list_id='pricelevel' " .
@@ -539,6 +537,10 @@ class FeeSheet
 
         if (!$units) {
             $units = 1;
+        }
+        // The prices table holds a unit price; a line's fee is the total for its units.
+        if ($fee_is_unit_price && is_numeric($fee)) {
+            $fee *= $units;
         }
         $fee = sprintf('%01.2f', $fee);
 
@@ -1063,10 +1065,7 @@ class FeeSheet
                 if ($id) {
                     // Get existing values from database.
                     $logarr = null;
-                    $tmp = sqlQuery(
-                        "SELECT * FROM billing WHERE id = ? AND billed = 0 AND activity = 1",
-                        [$id]
-                    );
+                    $tmp = (new FeeSheetBillingLine())->editable($id, $this->pid, $this->encounter);
                     if (!empty($tmp)) {
                         $logarr = [
                             $tmp['code_type'],
@@ -1080,10 +1079,10 @@ class FeeSheet
                         ];
                     }
                     //
-                    if ($del) {
+                    if ($del && $tmp !== null) {
                         $this->logFSMessage(xl('Item deleted'), '', $logarr);
                         BillingUtilities::deleteBilling($id);
-                    } else {
+                    } elseif (!$del) {
                         if (!empty($tmp)) {
                               $tmparr = ['code' => $code, 'authorized' => $auth];
                             if (isset($iter['units'    ])) {

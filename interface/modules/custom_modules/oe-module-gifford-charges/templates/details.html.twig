@@ -1,0 +1,16 @@
+{# What Gifford sent about the patient, the visit and the insurance, folded until asked for. `details` is a GiffordDetails or null. #}
+{% if details %}
+    <details class="gifford-details">
+        <summary class="small text-nowrap">{{ 'Details from Gifford'|xlt }}</summary>
+        <div class="d-flex flex-wrap">
+            {% for title, rows in details.sections %}
+                <table class="table table-sm table-borderless small w-auto mr-4 mb-1">
+                    <tr><th colspan="2" class="py-0">{{ title|text }}</th></tr>
+                    {% for label, value in rows %}
+                        <tr><td class="text-muted py-0 pl-0">{{ label|xlt }}</td><td class="py-0">{{ value|text }}</td></tr>
+                    {% endfor %}
+                </table>
+            {% endfor %}
+        </div>
+    </details>
+{% endif %}
